@@ -61,16 +61,21 @@ signalRouter.put("/keys", async (req, res) => {
   res.json({ ok: true });
 });
 
-// Ha pubblicato un bundle? (non consuma pre-key)
+// Ha pubblicato un bundle? (non consuma pre-key; identityKey serve al
+// safety number, è materiale pubblico)
 signalRouter.get("/status/:userId", async (req, res) => {
   const identity = await prisma.signalIdentity.findUnique({
     where: { userId: req.params.userId },
-    select: { userId: true },
+    select: { userId: true, identityKey: true },
   });
   const remaining = identity
     ? await prisma.signalPreKey.count({ where: { userId: req.params.userId } })
     : 0;
-  res.json({ available: Boolean(identity), preKeysRemaining: remaining });
+  res.json({
+    available: Boolean(identity),
+    preKeysRemaining: remaining,
+    identityKey: identity?.identityKey ?? null,
+  });
 });
 
 // Bundle X3DH per aprire una sessione: consuma UNA pre-key monouso.

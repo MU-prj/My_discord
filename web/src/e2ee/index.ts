@@ -56,6 +56,11 @@ export function hasIdentity(): boolean {
   return identity !== null;
 }
 
+/** Segreto di dispositivo (mai inviato): alimenta la chiave della cache cronologia. */
+export function getDeviceSecret(): string | null {
+  return identity?.privateJwk.d ?? null;
+}
+
 /** True se con questo utente è possibile cifrare (entrambi hanno pubblicato una chiave). */
 export function canEncryptWith(other: User | undefined): boolean {
   return Boolean(identity && other?.publicKey);

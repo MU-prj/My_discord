@@ -269,6 +269,78 @@ channelsRouter.get("/:channelId/keys/me", async (req, res) => {
   });
 });
 
+// ---- Sender keys (forward secrecy nei gruppi) ----
+
+const senderKeysSchema = z.object({
+  keys: z
+    .array(z.object({ toId: z.string(), payload: z.string().min(16).max(8000) }))
+    .min(1)
+    .max(25),
+});
+
+/**
+ * Deposita la propria sender key cifrata (via sessione Signal pairwise)
+ * per uno o più membri del gruppo. Sovrascrive l'eventuale consegna
+ * precedente non ancora ritirata.
+ */
+channelsRouter.post("/:channelId/senderkeys", async (req, res) => {
+  const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
+  if (!channel || channel.type !== "GROUP_DM") {
+    res.status(403).json({ error: "Canale non valido" });
+    return;
+  }
+  const parsed = senderKeysSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Payload non valido" });
+    return;
+  }
+  const members = await prisma.channelMember.findMany({ where: { channelId: channel.id } });
+  const memberIds = new Set(members.map((m) => m.userId));
+  if (!parsed.data.keys.every((k) => memberIds.has(k.toId) && k.toId !== req.auth!.sub)) {
+    res.status(400).json({ error: "Destinatari non validi" });
+    return;
+  }
+  await prisma.$transaction(
+    parsed.data.keys.map((k) =>
+      prisma.senderKeyDelivery.upsert({
+        where: {
+          channelId_fromId_toId: {
+            channelId: channel.id,
+            fromId: req.auth!.sub,
+            toId: k.toId,
+          },
+        },
+        update: { payload: k.payload },
+        create: {
+          channelId: channel.id,
+          fromId: req.auth!.sub,
+          toId: k.toId,
+          payload: k.payload,
+        },
+      })
+    )
+  );
+  res.status(201).json({ ok: true });
+});
+
+// Ritira (e cancella: consegna one-shot) le sender key in attesa per me.
+channelsRouter.get("/:channelId/senderkeys/inbox", async (req, res) => {
+  const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
+  if (!channel) {
+    res.status(403).json({ error: "Accesso negato al canale" });
+    return;
+  }
+  const rows = await prisma.senderKeyDelivery.findMany({
+    where: { channelId: channel.id, toId: req.auth!.sub },
+  });
+  if (rows.length > 0) {
+    await prisma.senderKeyDelivery.deleteMany({
+      where: { id: { in: rows.map((r) => r.id) } },
+    });
+  }
+  res.json({ deliveries: rows.map((r) => ({ fromId: r.fromId, payload: r.payload })) });
+});
+
 // Crea un gruppo DM
 const groupSchema = z.object({
   name: z.string().min(1).max(100),

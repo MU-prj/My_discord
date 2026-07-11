@@ -92,6 +92,21 @@ model SignalPreKey {
   @@unique([userId, keyId])
 }
 
+// Mailbox per la forward secrecy dei gruppi: la sender key di un membro,
+// cifrata via sessione Signal pairwise per ciascun destinatario. Consegna
+// one-shot: la riga viene cancellata quando il destinatario la ritira.
+model SenderKeyDelivery {
+  id        String   @id @default(cuid())
+  channelId String
+  fromId    String
+  toId      String
+  payload   String // ciphertext Signal (sig1:...)
+  createdAt DateTime @default(now())
+
+  @@unique([channelId, fromId, toId])
+  @@index([toId, channelId])
+}
+
 model RefreshToken {
   id        String   @id @default(cuid())
   tokenHash String   @unique

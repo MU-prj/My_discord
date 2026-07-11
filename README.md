@@ -32,7 +32,7 @@ Tutto gira su infrastruttura **tua**: nessuna scansione dei contenuti, nessun
 | 🌍 **4 lingue** | Italiano, English, Français, Español |
 | 🔗 **Inviti** | Codici invito con scadenza per far entrare gli amici |
 | 🔐 **E2EE su DM e gruppi** | Testo **e allegati** cifrati end-to-end (ECDH P-256 + AES-256-GCM, chiave di gruppo impacchettata per membro): il server vede solo ciphertext |
-| 🔏 **Forward secrecy (Signal)** | DM con **X3DH + Double Ratchet** (libsignal): chiavi effimere, ciphertext decifrabile una sola volta, pre-key bundle distribuiti dal server |
+| 🔏 **Forward secrecy (Signal)** | DM con **X3DH + Double Ratchet** e gruppi con **sender keys** (libsignal): chiavi effimere, ciphertext decifrabile una sola volta, fingerprint di verifica ufficiale, cronologia in IndexedDB cifrato |
 | 🛡️ **Verifica chiavi** | Safety number in stile Signal (60 cifre) per escludere man-in-the-middle |
 | 🔑 **Multi-device** | Backup dell'identità E2EE cifrato con passphrase, importabile su altri dispositivi |
 | 🔍 **Ricerca** | Full-text per canale (Postgres tsvector + GIN); i messaggi E2EE restano fuori dall'indice |

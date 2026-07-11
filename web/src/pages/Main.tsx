@@ -5,8 +5,9 @@ import { connectSocket, disconnectSocket } from "../socket";
 import { initVoice, getVoice } from "../voice";
 import { useStore } from "../store";
 import type { Message, VoicePeer } from "../types";
-import { ensureIdentity } from "../e2ee";
+import { ensureIdentity, getDeviceSecret } from "../e2ee";
 import { initSignal } from "../e2ee/signal";
+import { initHistoryCache } from "../e2ee/history-cache";
 import { t, useLang } from "../i18n";
 import { GuildRail } from "../components/GuildRail";
 import { Sidebar } from "../components/Sidebar";
@@ -49,14 +50,21 @@ export function MainApp() {
         store.setDms(dmData.channels);
         store.setUnreads(unreadData.unreads ?? {}, unreadData.guildByChannel ?? {});
 
-        // Identità E2EE del dispositivo: genera/carica le chiavi e pubblica la pubblica.
-        ensureIdentity(meData.user.id).catch((e) =>
-          console.warn("E2EE non inizializzata:", e)
-        );
-        // Protocollo Signal (forward secrecy sulle DM): identità + pre-key bundle.
-        initSignal(meData.user.id).catch((e) =>
-          console.warn("Signal non inizializzato:", e)
-        );
+        // Identità E2EE del dispositivo → cache cronologia cifrata → protocollo Signal.
+        void (async () => {
+          try {
+            await ensureIdentity(meData.user.id);
+            const secret = getDeviceSecret();
+            if (secret) await initHistoryCache(meData.user.id, secret);
+          } catch (e) {
+            console.warn("E2EE non inizializzata:", e);
+          }
+          try {
+            await initSignal(meData.user.id);
+          } catch (e) {
+            console.warn("Signal non inizializzato:", e);
+          }
+        })();
 
         // Notifiche desktop (facoltative): chiediamo il permesso una sola volta.
         if ("Notification" in window && Notification.permission === "default") {

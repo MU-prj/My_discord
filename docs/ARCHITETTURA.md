@@ -104,6 +104,22 @@ solo ciphertext (`Message.encrypted = true`).
   l'envelope a ratchet (formato `sig1:<tipo>:<base64>`, envelope JSON
   `{t, a:[{id,k}]}`). Badge in chat: **🔒 E2EE·FS**. I messaggi v1
   preesistenti nella stessa DM restano leggibili con il cifrario statico.
+- **Forward secrecy nei gruppi con sender keys (v7)**: se tutti i membri
+  hanno un bundle Signal, ogni mittente genera una **catena hash** per gruppo
+  (mk_i = HMAC(ck,0x01), ck₊₁ = HMAC(ck,0x02)) e la consegna agli altri
+  cifrata sulle **sessioni Signal pairwise**, tramite una mailbox one-shot
+  sul server (`/channels/:id/senderkeys`). Ogni messaggio avanza la catena:
+  compromettere lo stato attuale non rivela i messaggi passati. Gestiti i
+  messaggi fuori ordine (chiavi saltate, one-shot) e i nuovi membri (ricevono
+  la catena dal punto corrente: la cronologia precedente resta illeggibile).
+  Formato: `gsk1:<keyId>:<counter>:<base64>`.
+- **Safety number unificato (v7)**: con Signal attivo la verifica usa il
+  `FingerprintGenerator` ufficiale di libsignal (5200 iterazioni, come
+  Signal) sulle identità a ratchet; il numero v1 resta per i canali statici.
+- **Cache cronologia cifrata (v7)**: i plaintext dei messaggi FS (decifrabili
+  una sola volta) vivono in IndexedDB cifrati con AES-256-GCM, chiave
+  derivata via HKDF dal segreto di dispositivo: chi legge il disco senza il
+  segreto vede solo ciphertext.
 - **Sync multi-device (v4)**: dal footer utente (🔑) si esporta l'identità
   come backup cifrato con passphrase (PBKDF2-SHA256 310k iterazioni →
   AES-256-GCM, formato `nebula-id-v1:…`); importandolo su un altro
@@ -144,8 +160,10 @@ Stripe (Price ID in `.env`), quindi si cambiano senza toccare il codice.
 1. ~~E2EE sulle DM~~ ✅ v1 — ~~allegati cifrati~~ ✅ v2 — ~~safety numbers~~ ✅ v2
    — ~~gruppi cifrati~~ ✅ v3 — ~~sync multi-device~~ ✅ v4 — ~~re-wrap per
    nuovi membri~~ ✅ v5 — ~~forward secrecy (protocollo Signal)~~ ✅ v6 —
-   prossimi: FS anche sui gruppi (sender key/MLS), safety number unificato
-   sull'identità Signal, cache cronologia FS in IndexedDB cifrato.
+   ~~FS nei gruppi (sender keys)~~ ✅ v7 — ~~safety number unificato~~ ✅ v7 —
+   ~~cache cronologia in IndexedDB cifrato~~ ✅ v7. La roadmap crittografica
+   è completa; eventuali evoluzioni: rotazione delle sender key alla rimozione
+   di un membro, MLS per gruppi molto grandi.
 2. ~~Ricerca full-text dei messaggi~~ ✅ (Postgres `tsvector` + GIN, per canale).
 3. ~~SFU per stanze vocali grandi~~ ✅ (LiveKit opzionale) — resta: registrazione.
 4. ~~Moderazione~~ ✅ (kick/ban/trasferimento/eliminazione canali).

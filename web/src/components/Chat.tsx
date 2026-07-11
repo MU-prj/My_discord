@@ -14,11 +14,13 @@ import {
 } from "../e2ee";
 import {
   signalChannelFor,
+  signalFingerprintWith,
   parseEnvelope,
   SIG_PREFIX,
   type SignalChannel,
   type SignalEnvelope,
 } from "../e2ee/signal";
+import { senderKeyChannelFor, GSK_PREFIX } from "../e2ee/senderkeys";
 import { t, useLang } from "../i18n";
 import type { Attachment, Message, User } from "../types";
 import { Avatar, formatBytes } from "./Sidebar";
@@ -55,14 +57,21 @@ export function Chat() {
       // Nel frattempo abilita subito il fallback statico, se disponibile
       if (staticCipher) setCrypto({ kind: "static", cipher: staticCipher });
     } else if (channel.type === "GROUP_DM") {
-      void groupCipherFor(channel.id).then((c) => {
-        if (!cancelled && c) setCrypto({ kind: "static", cipher: c });
-      });
+      void (async () => {
+        const staticCipher = await groupCipherFor(channel.id);
+        if (!cancelled && staticCipher) setCrypto({ kind: "static", cipher: staticCipher });
+        // Sender keys (FS) se tutti i membri hanno Signal; il cifrario statico
+        // resta come fallback per i messaggi v3 preesistenti.
+        const senderKeys = await senderKeyChannelFor(channel).catch(() => null);
+        if (!cancelled && senderKeys) {
+          setCrypto({ kind: "signal", signal: senderKeys, cipher: staticCipher ?? undefined });
+        }
+      })();
     }
     return () => {
       cancelled = true;
     };
-  }, [channel?.id]);
+  }, [channel?.id, channel?.members?.length]);
 
   useEffect(() => {
     if (!channel) return;
@@ -151,7 +160,7 @@ export function Chat() {
       )}
       {searchOpen && <SearchPanel channelId={channel.id} e2ee={e2ee} />}
       {showSafety && dmPartner && (
-        <SafetyModal partner={dmPartner} close={() => setShowSafety(false)} />
+        <SafetyModal partner={dmPartner} fs={fs} close={() => setShowSafety(false)} />
       )}
 
       <div className="flex-1 overflow-y-auto px-4 py-3">
@@ -211,7 +220,7 @@ function useDecrypted(msg: Message, crypto?: ChannelCrypto): DecryptedView {
       return;
     }
     async function decode(): Promise<DecryptedView> {
-      if (msg.content.startsWith(SIG_PREFIX)) {
+      if (msg.content.startsWith(SIG_PREFIX) || msg.content.startsWith(GSK_PREFIX)) {
         if (!crypto?.signal) return { text: t("encMessage") };
         const plaintext = await crypto.signal.decrypt(msg.id, msg.author.id, msg.content);
         const env: SignalEnvelope = parseEnvelope(plaintext);
@@ -381,14 +390,36 @@ function EncryptedAttachment({
   return <MediaView url={url} filename={a.filename} mimeType={a.mimeType} size={a.size} />;
 }
 
-/** Verifica delle chiavi: safety number identico per i due lati della DM. */
-function SafetyModal({ partner, close }: { partner: User; close: () => void }) {
+/**
+ * Verifica delle chiavi: con Signal attivo usa il fingerprint ufficiale del
+ * protocollo (identità a ratchet), altrimenti il safety number v1.
+ */
+function SafetyModal({
+  partner,
+  fs,
+  close,
+}: {
+  partner: User;
+  fs?: boolean;
+  close: () => void;
+}) {
   const [number, setNumber] = useState<string | null>(null);
   useEffect(() => {
-    safetyNumberWith(partner)
-      .then(setNumber)
-      .catch(() => setNumber(null));
-  }, [partner.id, partner.publicKey]);
+    void (async () => {
+      try {
+        if (fs) {
+          const fp = await signalFingerprintWith(partner);
+          if (fp) {
+            setNumber(fp);
+            return;
+          }
+        }
+        setNumber(await safetyNumberWith(partner));
+      } catch {
+        setNumber(null);
+      }
+    })();
+  }, [partner.id, partner.publicKey, fs]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={close}>
