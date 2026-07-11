@@ -29,7 +29,7 @@ export function Sidebar({ modals }: { modals: ModalController }) {
       <div className="flex-1 overflow-y-auto p-2">
         {g ? <GuildChannels modals={modals} /> : <DmList modals={modals} />}
       </div>
-      <UserFooter />
+      <UserFooter modals={modals} />
     </aside>
   );
 }
@@ -215,7 +215,7 @@ function ChannelRow(props: { icon: string; name: string; active: boolean; onClic
   );
 }
 
-function UserFooter() {
+function UserFooter({ modals }: { modals: ModalController }) {
   const { me } = useStore();
   const navigate = useNavigate();
 
@@ -243,6 +243,13 @@ function UserFooter() {
           <p className="truncate text-sm font-semibold text-white">{me.username}</p>
           <p className="text-xs text-gray-500">Piano {me.plan ?? "FREE"}</p>
         </div>
+        <button
+          onClick={() => modals.open("identity")}
+          title="Chiavi del dispositivo (backup E2EE multi-device)"
+          className="text-gray-400 hover:text-star-300"
+        >
+          🔑
+        </button>
         <button onClick={() => void logout()} title="Esci" className="text-gray-400 hover:text-red-400">
           ⏻
         </button>

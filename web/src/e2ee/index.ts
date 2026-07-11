@@ -12,6 +12,8 @@ import {
   importGroupKey,
   toBase64,
   fromBase64,
+  exportIdentityBackup,
+  importIdentityBackup,
   type IdentityKeys,
 } from "./primitives";
 
@@ -71,6 +73,29 @@ function conversationKey(other: User): Promise<CryptoKey> {
 export async function safetyNumberWith(other: User): Promise<string> {
   if (!identity || !other.publicKey) throw new Error("Chiavi non disponibili");
   return safetyNumber(identity.publicJwk, JSON.parse(other.publicKey));
+}
+
+// ---- Sync multi-device (backup dell'identità protetto da passphrase) ----
+
+/** Esporta l'identità del dispositivo come stringa cifrata da conservare/incollare altrove. */
+export function exportIdentity(passphrase: string): Promise<string> {
+  if (!identity) return Promise.reject(new Error("Identità E2EE assente"));
+  return exportIdentityBackup(identity, passphrase);
+}
+
+/**
+ * Importa un backup su questo dispositivo: sostituisce l'identità locale,
+ * ripubblica la chiave pubblica e svuota le cache. Dopo l'import i messaggi
+ * cifrati con questa identità tornano leggibili qui.
+ */
+export async function importIdentity(payload: string, passphrase: string): Promise<void> {
+  if (!meId) throw new Error("Sessione non inizializzata");
+  const imported = await importIdentityBackup(payload.trim(), passphrase);
+  identity = imported;
+  localStorage.setItem(storageKey(meId), JSON.stringify(imported));
+  await api.put("/users/me/keys", { publicKey: JSON.stringify(imported.publicJwk) });
+  keyCache.clear();
+  groupKeyCache.clear();
 }
 
 // ---- Cifrario unificato per canale (DM pairwise o gruppo) ----

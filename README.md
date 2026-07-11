@@ -29,6 +29,7 @@ Tutto gira su infrastruttura **tua**: nessuna scansione dei contenuti, nessun
 | 🔗 **Inviti** | Codici invito con scadenza per far entrare gli amici |
 | 🔐 **E2EE su DM e gruppi** | Testo **e allegati** cifrati end-to-end (ECDH P-256 + AES-256-GCM, chiave di gruppo impacchettata per membro): il server vede solo ciphertext |
 | 🛡️ **Verifica chiavi** | Safety number in stile Signal (60 cifre) per escludere man-in-the-middle |
+| 🔑 **Multi-device** | Backup dell'identità E2EE cifrato con passphrase, importabile su altri dispositivi |
 | 🔍 **Ricerca** | Full-text per canale (Postgres tsvector + GIN); i messaggi E2EE restano fuori dall'indice |
 | 🔒 **Privacy by design** | Self-hosted, TLS automatico, media su dominio dedicato |
 | ✅ **CI** | GitHub Actions: typecheck, test, build e immagini Docker a ogni push |

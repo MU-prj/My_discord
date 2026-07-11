@@ -9,6 +9,8 @@ import {
   safetyNumber,
   generateGroupKey,
   importGroupKey,
+  exportIdentityBackup,
+  importIdentityBackup,
 } from "../src/e2ee/primitives";
 
 describe("E2EE — primitive", () => {
@@ -121,6 +123,32 @@ describe("E2EE — primitive", () => {
     const wrapped = await encryptBytes(kWrap, raw);
     const kOutsider = await deriveConversationKey(outsider.privateJwk, creator.publicJwk);
     await expect(decryptBytes(kOutsider, wrapped)).rejects.toThrow();
+  });
+
+  it("backup identità: export/import con passphrase ripristina chiavi funzionanti", async () => {
+    const original = await generateIdentity();
+    const backup = await exportIdentityBackup(original, "orbita-sicura-42");
+    expect(backup.startsWith("nebula-id-v1:")).toBe(true);
+    const restored = await importIdentityBackup(backup, "orbita-sicura-42");
+    // L'identità ripristinata deriva le stesse chiavi di conversazione
+    const partner = await generateIdentity();
+    const k1 = await deriveConversationKey(original.privateJwk, partner.publicJwk);
+    const k2 = await deriveConversationKey(restored.privateJwk, partner.publicJwk);
+    const ct = await encryptText(k1, "continuità tra dispositivi");
+    expect(await decryptText(k2, ct)).toBe("continuità tra dispositivi");
+  });
+
+  it("backup identità: passphrase errata o payload corrotto vengono rifiutati", async () => {
+    const id = await generateIdentity();
+    const backup = await exportIdentityBackup(id, "passphrase-giusta");
+    await expect(importIdentityBackup(backup, "passphrase-sbagliata")).rejects.toThrow();
+    await expect(importIdentityBackup("nebula-id-v1:QUJDRA==", "x".repeat(10))).rejects.toThrow();
+    await expect(importIdentityBackup("altro-formato:xyz", "passphrase-giusta")).rejects.toThrow();
+  });
+
+  it("backup identità: passphrase sotto gli 8 caratteri rifiutata in export", async () => {
+    const id = await generateIdentity();
+    await expect(exportIdentityBackup(id, "corta")).rejects.toThrow();
   });
 
   it("la JWK pubblica non contiene la componente privata", async () => {

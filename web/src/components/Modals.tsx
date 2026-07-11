@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useStore } from "../store";
-import { setupGroupEncryption } from "../e2ee";
+import { setupGroupEncryption, exportIdentity, importIdentity } from "../e2ee";
 import type { PlanInfo, User } from "../types";
 import { formatBytes } from "./Sidebar";
 
@@ -12,6 +12,7 @@ export type ModalKind =
   | "invite"
   | "plans"
   | "createGroup"
+  | "identity"
   | null;
 
 export interface ModalController {
@@ -42,6 +43,7 @@ export function Modals({ controller }: { controller: ModalController }) {
         {controller.kind === "invite" && <InviteCode />}
         {controller.kind === "plans" && <Plans />}
         {controller.kind === "createGroup" && <CreateGroup close={controller.close} />}
+        {controller.kind === "identity" && <IdentityBackup />}
       </div>
     </div>
   );
@@ -247,6 +249,99 @@ function Plans() {
         })}
       </div>
       {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
+    </>
+  );
+}
+
+/** Sync multi-device: esporta/importa l'identità E2EE protetta da passphrase. */
+function IdentityBackup() {
+  const [tab, setTab] = useState<"export" | "import">("export");
+  const [passphrase, setPassphrase] = useState("");
+  const [payload, setPayload] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function doExport() {
+    setError(null);
+    try {
+      const backup = await exportIdentity(passphrase);
+      setPayload(backup);
+      await navigator.clipboard.writeText(backup).catch(() => {});
+      setMessage("Backup generato (e copiato negli appunti). Conservalo in un posto sicuro.");
+    } catch (e: any) {
+      setError(e.message ?? "Esportazione fallita");
+    }
+  }
+
+  async function doImport() {
+    setError(null);
+    try {
+      await importIdentity(payload, passphrase);
+      setMessage("Identità importata! Ricarico l'app…");
+      setTimeout(() => window.location.reload(), 800);
+    } catch {
+      setError("Backup o passphrase non validi");
+    }
+  }
+
+  return (
+    <>
+      <Title>🔑 Chiavi del dispositivo (E2EE)</Title>
+      <p className="mb-3 text-sm text-gray-400">
+        I messaggi cifrati si aprono solo con la tua chiave privata. Esportala (protetta da
+        passphrase) e importala su un altro dispositivo per leggere ovunque le tue conversazioni.
+      </p>
+      <div className="mb-4 flex rounded-lg bg-space-800 p-1 text-sm">
+        {(["export", "import"] as const).map((t) => (
+          <button
+            key={t}
+            onClick={() => {
+              setTab(t);
+              setMessage(null);
+              setError(null);
+              setPayload("");
+            }}
+            className={`flex-1 rounded-md py-2 transition ${
+              tab === t ? "bg-nebula-500 font-semibold text-white" : "text-gray-400 hover:text-white"
+            }`}
+          >
+            {t === "export" ? "Esporta" : "Importa"}
+          </button>
+        ))}
+      </div>
+      <input
+        type="password"
+        value={passphrase}
+        onChange={(e) => setPassphrase(e.target.value)}
+        placeholder="Passphrase (minimo 8 caratteri)"
+        className={inputCls}
+      />
+      {tab === "import" && (
+        <textarea
+          value={payload}
+          onChange={(e) => setPayload(e.target.value)}
+          placeholder="Incolla qui il backup (nebula-id-v1:…)"
+          rows={4}
+          className={`mt-2 ${inputCls} resize-none font-mono text-xs`}
+        />
+      )}
+      {tab === "export" && payload && (
+        <textarea
+          readOnly
+          value={payload}
+          rows={4}
+          className={`mt-2 ${inputCls} resize-none font-mono text-xs`}
+        />
+      )}
+      {message && <p className="mt-2 text-sm text-green-400">{message}</p>}
+      {error && <p className="mt-2 text-sm text-red-400">{error}</p>}
+      <button
+        onClick={() => void (tab === "export" ? doExport() : doImport())}
+        disabled={passphrase.length < 8 || (tab === "import" && !payload.trim())}
+        className={`mt-4 ${primaryBtn}`}
+      >
+        {tab === "export" ? "Genera backup cifrato" : "Importa identità"}
+      </button>
     </>
   );
 }

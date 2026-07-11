@@ -131,6 +131,62 @@ export function importGroupKey(raw: ArrayBuffer): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
+/**
+ * Backup dell'identità per il sync multi-device: la coppia di chiavi viene
+ * cifrata con una passphrase (PBKDF2-SHA256, 310k iterazioni → AES-256-GCM)
+ * e serializzata in una stringa trasportabile. Formato:
+ * "nebula-id-v1:" + base64(salt(16B) ‖ IV(12B) ‖ ciphertext).
+ */
+const BACKUP_PREFIX = "nebula-id-v1:";
+const PBKDF2_ITERATIONS = 310_000;
+
+async function passphraseKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(passphrase),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations: PBKDF2_ITERATIONS },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+export async function exportIdentityBackup(
+  identity: IdentityKeys,
+  passphrase: string
+): Promise<string> {
+  if (passphrase.length < 8) throw new Error("Passphrase troppo corta (minimo 8 caratteri)");
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await passphraseKey(passphrase, salt);
+  const sealed = await encryptBytes(key, new TextEncoder().encode(JSON.stringify(identity)));
+  const out = new Uint8Array(salt.length + sealed.length);
+  out.set(salt);
+  out.set(sealed, salt.length);
+  return BACKUP_PREFIX + toBase64(out);
+}
+
+export async function importIdentityBackup(
+  payload: string,
+  passphrase: string
+): Promise<IdentityKeys> {
+  if (!payload.startsWith(BACKUP_PREFIX)) throw new Error("Formato backup non riconosciuto");
+  const data = fromBase64(payload.slice(BACKUP_PREFIX.length));
+  if (data.length < 16 + 13) throw new Error("Backup troncato");
+  const key = await passphraseKey(passphrase, data.slice(0, 16));
+  const plain = await decryptBytes(key, data.slice(16));
+  const identity = JSON.parse(new TextDecoder().decode(plain)) as IdentityKeys;
+  if (!identity.privateJwk?.d || !identity.publicJwk?.x) {
+    throw new Error("Backup non valido");
+  }
+  return identity;
+}
+
 export function toBase64(bytes: Uint8Array): string {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);

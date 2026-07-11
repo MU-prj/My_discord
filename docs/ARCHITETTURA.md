@@ -85,11 +85,16 @@ solo ciphertext (`Message.encrypted = true`).
   Ogni membro apre il proprio pacchetto in locale e usa la chiave di gruppo
   per testo e allegati; per il server è tutto ciphertext.
 
+- **Sync multi-device (v4)**: dal footer utente (🔑) si esporta l'identità
+  come backup cifrato con passphrase (PBKDF2-SHA256 310k iterazioni →
+  AES-256-GCM, formato `nebula-id-v1:…`); importandolo su un altro
+  dispositivo la cronologia cifrata torna leggibile ovunque. Il backup
+  transita solo tra le mani dell'utente, mai dal server.
+
 Limiti dichiarati — punti della roadmap successiva:
-niente forward secrecy (chiavi statiche, non è il protocollo Signal completo),
-la cronologia è leggibile solo dai dispositivi che possiedono la chiave
-privata (niente sync multi-device), e i gruppi cifrati non supportano
-l'aggiunta di nuovi membri dopo la creazione (richiederebbe il re-wrap).
+niente forward secrecy (chiavi statiche, non è il protocollo Signal completo)
+e i gruppi cifrati non supportano l'aggiunta di nuovi membri dopo la
+creazione (richiederebbe il re-wrap della chiave di canale).
 
 ### Ricerca full-text
 
@@ -118,8 +123,8 @@ Stripe (Price ID in `.env`), quindi si cambiano senza toccare il codice.
 ## Evoluzioni suggerite
 
 1. ~~E2EE sulle DM~~ ✅ v1 — ~~allegati cifrati~~ ✅ v2 — ~~safety numbers~~ ✅ v2
-   — ~~gruppi cifrati~~ ✅ v3 — prossimi: forward secrecy (double ratchet/MLS),
-   sync multi-device, re-wrap per nuovi membri nei gruppi.
+   — ~~gruppi cifrati~~ ✅ v3 — ~~sync multi-device~~ ✅ v4 — prossimi: forward
+   secrecy (double ratchet/MLS), re-wrap per nuovi membri nei gruppi.
 2. ~~Ricerca full-text dei messaggi~~ ✅ (Postgres `tsvector` + GIN, per canale).
 3. **SFU** per stanze vocali grandi + registrazione.
 4. App mobile (React Native riusando store e API client).
