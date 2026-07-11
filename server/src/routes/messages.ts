@@ -43,11 +43,18 @@ export function messagesRouter(io: Server): Router {
     res.json({ messages: messages.reverse().map(serializeMessage) });
   });
 
-  const sendSchema = z.object({
-    content: z.string().max(4000),
-    attachmentIds: z.array(z.string()).max(10).optional(),
-    replyToId: z.string().optional(),
-  });
+  // I messaggi E2EE trasportano ciphertext base64 (~4/3 del testo + IV),
+  // quindi il limite è più alto di quello in chiaro.
+  const sendSchema = z
+    .object({
+      content: z.string().max(16000),
+      encrypted: z.boolean().optional(),
+      attachmentIds: z.array(z.string()).max(10).optional(),
+      replyToId: z.string().optional(),
+    })
+    .refine((m) => m.encrypted || m.content.length <= 4000, {
+      message: "Messaggio troppo lungo",
+    });
 
   router.post("/:channelId/messages", async (req, res) => {
     const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
@@ -60,7 +67,7 @@ export function messagesRouter(io: Server): Router {
       res.status(400).json({ error: "Messaggio non valido" });
       return;
     }
-    const { content, attachmentIds = [], replyToId } = parsed.data;
+    const { content, encrypted = false, attachmentIds = [], replyToId } = parsed.data;
     if (!content.trim() && attachmentIds.length === 0) {
       res.status(400).json({ error: "Messaggio vuoto" });
       return;
@@ -80,6 +87,7 @@ export function messagesRouter(io: Server): Router {
         channelId: channel.id,
         authorId: req.auth!.sub,
         content: content.trim(),
+        encrypted,
         replyToId,
         attachments: { connect: attachmentIds.map((id) => ({ id })) },
       },

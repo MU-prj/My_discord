@@ -41,6 +41,45 @@ usersRouter.patch("/me", async (req, res) => {
   res.json({ user });
 });
 
+// ---- Cifratura end-to-end ----
+
+const keySchema = z.object({
+  // JWK pubblica ECDH serializzata (generata dal browser, mai la privata!)
+  publicKey: z.string().min(20).max(2000),
+});
+
+usersRouter.put("/me/keys", async (req, res) => {
+  const parsed = keySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Chiave pubblica non valida" });
+    return;
+  }
+  try {
+    const jwk = JSON.parse(parsed.data.publicKey);
+    if (jwk.kty !== "EC" || jwk.d) throw new Error();
+  } catch {
+    res.status(400).json({ error: "La chiave deve essere una JWK EC pubblica" });
+    return;
+  }
+  await prisma.user.update({
+    where: { id: req.auth!.sub },
+    data: { publicKey: parsed.data.publicKey },
+  });
+  res.json({ ok: true });
+});
+
+usersRouter.get("/:userId/keys", async (req, res) => {
+  const user = await prisma.user.findUnique({
+    where: { id: req.params.userId },
+    select: { id: true, publicKey: true },
+  });
+  if (!user) {
+    res.status(404).json({ error: "Utente non trovato" });
+    return;
+  }
+  res.json({ userId: user.id, publicKey: user.publicKey });
+});
+
 // ---- Amicizie ----
 
 usersRouter.get("/friends", async (req, res) => {

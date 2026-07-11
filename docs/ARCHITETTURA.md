@@ -49,6 +49,29 @@ il passo successivo è un **SFU** (LiveKit o mediasoup): il gateway di
 segnalazione è già isolato in `server/src/sockets/index.ts` e il client in
 `web/src/webrtc.ts`, quindi la sostituzione è localizzata.
 
+### Cifratura end-to-end delle DM (v1)
+
+Nelle conversazioni 1:1 il testo è cifrato **nel browser**, il server archivia
+solo ciphertext (`Message.encrypted = true`).
+
+- **Identità**: coppia ECDH P-256 generata alla prima sessione
+  (`web/src/e2ee/`); la privata resta in localStorage del dispositivo, la
+  pubblica (JWK) è pubblicata via `PUT /api/users/me/keys`.
+- **Chiave di conversazione**: ECDH(mia privata, sua pubblica) → HKDF-SHA256 →
+  AES-256-GCM. Simmetrica: entrambi i lati derivano la stessa chiave.
+- **Formato**: `base64(IV(12B) ‖ ciphertext)`; IV casuale per messaggio, GCM
+  garantisce integrità (i payload manomessi vengono rifiutati).
+- **UI**: badge "🔒 E2EE" nell'header della DM quando entrambi hanno una
+  chiave; i messaggi non decifrabili (es. nuovo dispositivo) mostrano un
+  segnaposto, mai un errore.
+
+Limiti dichiarati della v1 — punti della roadmap successiva:
+niente forward secrecy (chiavi statiche, non è il protocollo Signal completo),
+gli **allegati** e i **gruppi** non sono ancora E2EE, la cronologia è leggibile
+solo dai dispositivi che possiedono la chiave privata (niente sync multi-device),
+e non c'è ancora verifica out-of-band delle chiavi (safety numbers): un server
+malevolo potrebbe in teoria sostituire le chiavi pubblicate (MITM).
+
 ### Piani e quota
 `config.ts → PLANS` definisce quota e prezzo. Il webhook Stripe aggiorna
 `User.plan`; la quota è applicata a ogni upload. I prezzi reali vivono su
@@ -67,7 +90,9 @@ Stripe (Price ID in `.env`), quindi si cambiano senza toccare il codice.
 
 ## Evoluzioni suggerite
 
-1. **E2EE** sulle DM (libsignal / MLS) per privacy anche verso l'amministratore.
+1. ~~E2EE sulle DM~~ ✅ fatto (v1) — prossimi passi: forward secrecy (double
+   ratchet/MLS), allegati e gruppi cifrati, verifica delle chiavi (safety
+   numbers), sync multi-device.
 2. **SFU** per stanze vocali grandi + registrazione.
 3. Ricerca full-text dei messaggi (Postgres `tsvector` o Meilisearch).
 4. App mobile (React Native riusando store e API client).

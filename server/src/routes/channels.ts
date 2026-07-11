@@ -6,7 +6,8 @@ import { requireAuth } from "../middleware/auth";
 export const channelsRouter = Router();
 channelsRouter.use(requireAuth);
 
-const SAFE_USER = { id: true, username: true, avatarUrl: true } as const;
+// publicKey inclusa: serve al client per derivare la chiave E2EE della DM
+const SAFE_USER = { id: true, username: true, avatarUrl: true, publicKey: true } as const;
 
 /**
  * Controllo di accesso a un canale:

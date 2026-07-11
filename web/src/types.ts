@@ -4,6 +4,7 @@ export interface User {
   email?: string;
   avatarUrl: string | null;
   bio?: string | null;
+  publicKey?: string | null;
   plan?: "FREE" | "PLUS" | "PRO";
   storageUsed?: string;
   storageQuota?: string;
@@ -43,6 +44,7 @@ export interface Message {
   id: string;
   channelId: string;
   content: string;
+  encrypted?: boolean;
   author: User;
   attachments: Attachment[];
   editedAt: string | null;

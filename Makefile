@@ -20,6 +20,7 @@ db-migrate:
 
 test:
 	cd server && npm test
+	cd web && npm test
 
 build:
 	cd server && npm run build

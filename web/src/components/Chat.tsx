@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useStore } from "../store";
 import { getSocket } from "../socket";
-import type { Attachment, Message } from "../types";
+import { canEncryptWith, encryptFor, decryptFrom } from "../e2ee";
+import type { Attachment, Message, User } from "../types";
 import { Avatar, formatBytes } from "./Sidebar";
 
 /** Vista chat: cronologia, allegati multimediali, typing, invio con upload. */
@@ -44,22 +45,37 @@ export function Chat() {
     (t) => Date.now() - t.at < 4000 && t.userId !== store.me?.id
   );
 
-  const title =
+  const dmPartner: User | undefined =
     channel.type === "DM"
-      ? (channel.members ?? []).find((m) => m.id !== store.me?.id)?.username ?? "DM"
-      : channel.name ?? "canale";
+      ? (channel.members ?? []).find((m) => m.id !== store.me?.id)
+      : undefined;
+  const e2ee = channel.type === "DM" && canEncryptWith(dmPartner);
+  const title = dmPartner?.username ?? channel.name ?? "canale";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-space-700/50 px-4">
         <span className="text-gray-500">{channel.type === "TEXT" ? "#" : "@"}</span>
         <h3 className="font-bold text-white">{title}</h3>
+        {e2ee && (
+          <span
+            title="Cifratura end-to-end attiva: il server vede solo testo cifrato. (Gli allegati non sono ancora E2EE.)"
+            className="rounded bg-green-500/15 px-1.5 py-0.5 text-xs text-green-400"
+          >
+            🔒 E2EE
+          </span>
+        )}
         {channel.topic && <span className="truncate text-sm text-gray-500">— {channel.topic}</span>}
       </header>
 
       <div className="flex-1 overflow-y-auto px-4 py-3">
         {messages.map((m, i) => (
-          <MessageRow key={m.id} msg={m} compact={messages[i - 1]?.author.id === m.author.id} />
+          <MessageRow
+            key={m.id}
+            msg={m}
+            compact={messages[i - 1]?.author.id === m.author.id}
+            dmPartner={dmPartner}
+          />
         ))}
         <div ref={bottomRef} />
       </div>
@@ -72,14 +88,53 @@ export function Chat() {
         )}
       </div>
 
-      <Composer channelId={channel.id} placeholder={`Messaggio in ${title}`} />
+      <Composer
+        channelId={channel.id}
+        placeholder={`Messaggio ${e2ee ? "cifrato " : ""}in ${title}`}
+        encryptWith={e2ee ? dmPartner : undefined}
+      />
     </div>
   );
 }
 
-function MessageRow({ msg, compact }: { msg: Message; compact: boolean }) {
+/**
+ * Testo del messaggio pronto per la visualizzazione: decifra i messaggi E2EE
+ * (la chiave di conversazione è simmetrica, vale per entrambi gli autori).
+ */
+function useDisplayText(msg: Message, dmPartner?: User): string {
+  const [text, setText] = useState(msg.encrypted ? "🔒 …" : msg.content);
+  useEffect(() => {
+    let cancelled = false;
+    if (!msg.encrypted) {
+      setText(msg.content);
+      return;
+    }
+    if (!dmPartner) {
+      setText("🔒 messaggio cifrato");
+      return;
+    }
+    decryptFrom(dmPartner, msg.content)
+      .then((pt) => !cancelled && setText(pt))
+      .catch(() => !cancelled && setText("🔒 non decifrabile su questo dispositivo"));
+    return () => {
+      cancelled = true;
+    };
+  }, [msg.id, msg.content, msg.encrypted, dmPartner?.publicKey]);
+  return text;
+}
+
+function MessageRow({
+  msg,
+  compact,
+  dmPartner,
+}: {
+  msg: Message;
+  compact: boolean;
+  dmPartner?: User;
+}) {
   const me = useStore((s) => s.me);
   const mine = msg.author.id === me?.id;
+  const displayText = useDisplayText(msg, dmPartner);
 
   async function remove() {
     if (!confirm("Eliminare questo messaggio?")) return;
@@ -100,7 +155,7 @@ function MessageRow({ msg, compact }: { msg: Message; compact: boolean }) {
         )}
         {msg.content && (
           <p className="whitespace-pre-wrap break-words text-[15px] text-gray-200">
-            {msg.content}
+            {displayText}
             {msg.editedAt && <span className="ml-1 text-[10px] text-gray-500">(modificato)</span>}
           </p>
         )}
@@ -147,7 +202,15 @@ function AttachmentView({ a }: { a: Attachment }) {
   );
 }
 
-function Composer({ channelId, placeholder }: { channelId: string; placeholder: string }) {
+function Composer({
+  channelId,
+  placeholder,
+  encryptWith,
+}: {
+  channelId: string;
+  placeholder: string;
+  encryptWith?: User;
+}) {
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -173,13 +236,18 @@ function Composer({ channelId, placeholder }: { channelId: string; placeholder: 
   }
 
   async function send() {
-    const content = text.trim();
+    let content = text.trim();
     if (!content && pending.length === 0) return;
     setText("");
     const attachmentIds = pending.map((a) => a.id);
     setPending([]);
     try {
-      await api.post(`/channels/${channelId}/messages`, { content, attachmentIds });
+      let encrypted = false;
+      if (encryptWith && content) {
+        content = await encryptFor(encryptWith, content);
+        encrypted = true;
+      }
+      await api.post(`/channels/${channelId}/messages`, { content, encrypted, attachmentIds });
     } catch (e: any) {
       setError(e.response?.data?.error ?? "Invio fallito");
     }

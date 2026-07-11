@@ -43,6 +43,7 @@ model User {
   passwordHash String
   avatarUrl    String?
   bio          String?
+  publicKey    String? // JWK pubblica ECDH per la cifratura end-to-end delle DM
   plan         Plan     @default(FREE)
   storageUsed  BigInt   @default(0) // byte usati nel cloud personale
   createdAt    DateTime @default(now())
@@ -159,6 +160,7 @@ model Message {
   channelId String
   authorId  String
   content   String
+  encrypted Boolean   @default(false) // true = content è ciphertext E2EE (base64)
   replyToId String?
   editedAt  DateTime?
   createdAt DateTime  @default(now())
