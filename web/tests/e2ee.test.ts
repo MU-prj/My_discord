@@ -4,6 +4,9 @@ import {
   deriveConversationKey,
   encryptText,
   decryptText,
+  encryptBytes,
+  decryptBytes,
+  safetyNumber,
 } from "../src/e2ee/primitives";
 
 describe("E2EE — primitive", () => {
@@ -51,6 +54,36 @@ describe("E2EE — primitive", () => {
     const tampered = ct.slice(0, -4) + "AAAA";
     await expect(decryptText(k, tampered)).rejects.toThrow();
     await expect(decryptText(k, "QUJD")).rejects.toThrow();
+  });
+
+  it("cifra e decifra byte binari (file) mantenendoli identici", async () => {
+    const a = await generateIdentity();
+    const b = await generateIdentity();
+    const kA = await deriveConversationKey(a.privateJwk, b.publicJwk);
+    const kB = await deriveConversationKey(b.privateJwk, a.publicJwk);
+    const original = crypto.getRandomValues(new Uint8Array(4096)); // "file" casuale
+    const cipher = await encryptBytes(kA, original);
+    expect(cipher.length).toBe(original.length + 12 + 16); // IV + tag GCM
+    const plain = new Uint8Array(await decryptBytes(kB, cipher));
+    expect(plain).toEqual(original);
+  });
+
+  it("il safety number è simmetrico e formattato in 12 gruppi da 5 cifre", async () => {
+    const a = await generateIdentity();
+    const b = await generateIdentity();
+    const n1 = await safetyNumber(a.publicJwk, b.publicJwk);
+    const n2 = await safetyNumber(b.publicJwk, a.publicJwk);
+    expect(n1).toBe(n2);
+    expect(n1).toMatch(/^(\d{5} ){11}\d{5}$/);
+  });
+
+  it("coppie di chiavi diverse producono safety number diversi", async () => {
+    const a = await generateIdentity();
+    const b = await generateIdentity();
+    const c = await generateIdentity();
+    expect(await safetyNumber(a.publicJwk, b.publicJwk)).not.toBe(
+      await safetyNumber(a.publicJwk, c.publicJwk)
+    );
   });
 
   it("la JWK pubblica non contiene la componente privata", async () => {

@@ -42,7 +42,13 @@ uploadsRouter.post("/", upload.single("file"), async (req, res) => {
   }
   const safeName = path.basename(file.originalname).replace(/[^\w.\-]+/g, "_");
   const key = `${user.id}/${crypto.randomUUID()}/${safeName}`;
-  const url = await putObject(key, file.buffer, file.mimetype);
+  // Blob cifrato lato client (E2EE nelle DM): il server lo tratta come binario opaco.
+  const encrypted = req.body?.encrypted === "true";
+  const url = await putObject(
+    key,
+    file.buffer,
+    encrypted ? "application/octet-stream" : file.mimetype
+  );
   const [attachment] = await prisma.$transaction([
     prisma.attachment.create({
       data: {
@@ -50,8 +56,9 @@ uploadsRouter.post("/", upload.single("file"), async (req, res) => {
         key,
         url,
         filename: safeName,
-        mimeType: file.mimetype,
+        mimeType: file.mimetype, // MIME originale: serve al client per il rendering dopo la decifratura
         size,
+        encrypted,
       },
     }),
     prisma.user.update({

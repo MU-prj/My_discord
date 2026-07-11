@@ -27,7 +27,9 @@ Tutto gira su infrastruttura **tua**: nessuna scansione dei contenuti, nessun
 | ☁️ **Cloud personale** | Quota per utente in base al piano, barra di utilizzo in app |
 | 💳 **Abbonamenti** | Stripe Checkout: Cadetto (gratis, 1 GB) · Astronauta (€4,99, 50 GB) · Comandante (€9,99, 250 GB) |
 | 🔗 **Inviti** | Codici invito con scadenza per far entrare gli amici |
-| 🔐 **E2EE sulle DM** | Cifratura end-to-end (ECDH P-256 + AES-256-GCM): il server vede solo ciphertext |
+| 🔐 **E2EE sulle DM** | Testo **e allegati** cifrati end-to-end (ECDH P-256 + AES-256-GCM): il server vede solo ciphertext |
+| 🛡️ **Verifica chiavi** | Safety number in stile Signal (60 cifre) per escludere man-in-the-middle |
+| 🔍 **Ricerca** | Full-text per canale (Postgres tsvector + GIN); i messaggi E2EE restano fuori dall'indice |
 | 🔒 **Privacy by design** | Self-hosted, TLS automatico, media su dominio dedicato |
 | ✅ **CI** | GitHub Actions: typecheck, test, build e immagini Docker a ogni push |
 

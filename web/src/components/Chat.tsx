@@ -2,7 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useStore } from "../store";
 import { getSocket } from "../socket";
-import { canEncryptWith, encryptFor, decryptFrom } from "../e2ee";
+import {
+  canEncryptWith,
+  encryptFor,
+  decryptFrom,
+  encryptFileFor,
+  decryptFileFrom,
+  safetyNumberWith,
+} from "../e2ee";
 import type { Attachment, Message, User } from "../types";
 import { Avatar, formatBytes } from "./Sidebar";
 
@@ -12,6 +19,8 @@ export function Chat() {
   const channel = store.activeChannel;
   const messages = channel ? (store.messages[channel.id] ?? []) : [];
   const bottomRef = useRef<HTMLDivElement>(null);
+  const [showSafety, setShowSafety] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
     if (!channel) return;
@@ -58,15 +67,28 @@ export function Chat() {
         <span className="text-gray-500">{channel.type === "TEXT" ? "#" : "@"}</span>
         <h3 className="font-bold text-white">{title}</h3>
         {e2ee && (
-          <span
-            title="Cifratura end-to-end attiva: il server vede solo testo cifrato. (Gli allegati non sono ancora E2EE.)"
-            className="rounded bg-green-500/15 px-1.5 py-0.5 text-xs text-green-400"
+          <button
+            onClick={() => setShowSafety(true)}
+            title="Cifratura end-to-end attiva (testo e allegati). Clicca per verificare le chiavi."
+            className="rounded bg-green-500/15 px-1.5 py-0.5 text-xs text-green-400 transition hover:bg-green-500/30"
           >
             🔒 E2EE
-          </span>
+          </button>
         )}
         {channel.topic && <span className="truncate text-sm text-gray-500">— {channel.topic}</span>}
+        <button
+          onClick={() => setSearchOpen((v) => !v)}
+          title="Cerca nel canale"
+          className="ml-auto text-gray-400 transition hover:text-white"
+        >
+          🔍
+        </button>
       </header>
+
+      {searchOpen && <SearchPanel channelId={channel.id} e2ee={e2ee} />}
+      {showSafety && dmPartner && (
+        <SafetyModal partner={dmPartner} close={() => setShowSafety(false)} />
+      )}
 
       <div className="flex-1 overflow-y-auto px-4 py-3">
         {messages.map((m, i) => (
@@ -159,9 +181,13 @@ function MessageRow({
             {msg.editedAt && <span className="ml-1 text-[10px] text-gray-500">(modificato)</span>}
           </p>
         )}
-        {msg.attachments.map((a) => (
-          <AttachmentView key={a.id} a={a} />
-        ))}
+        {msg.attachments.map((a) =>
+          a.encrypted ? (
+            <EncryptedAttachment key={a.id} a={a} dmPartner={dmPartner} />
+          ) : (
+            <MediaView key={a.id} url={a.url} filename={a.filename} mimeType={a.mimeType} size={a.size} />
+          )
+        )}
       </div>
       {mine && (
         <button
@@ -176,29 +202,169 @@ function MessageRow({
   );
 }
 
-function AttachmentView({ a }: { a: Attachment }) {
-  if (a.mimeType.startsWith("image/")) {
+function MediaView(props: { url: string; filename: string; mimeType: string; size: string }) {
+  const { url, filename, mimeType, size } = props;
+  if (mimeType.startsWith("image/")) {
     return (
-      <a href={a.url} target="_blank" rel="noreferrer">
-        <img src={a.url} alt={a.filename} className="mt-1 max-h-80 max-w-md rounded-lg" />
+      <a href={url} target="_blank" rel="noreferrer">
+        <img src={url} alt={filename} className="mt-1 max-h-80 max-w-md rounded-lg" />
       </a>
     );
   }
-  if (a.mimeType.startsWith("video/")) {
-    return <video src={a.url} controls className="mt-1 max-h-80 max-w-md rounded-lg" />;
+  if (mimeType.startsWith("video/")) {
+    return <video src={url} controls className="mt-1 max-h-80 max-w-md rounded-lg" />;
   }
-  if (a.mimeType.startsWith("audio/")) {
-    return <audio src={a.url} controls className="mt-1" />;
+  if (mimeType.startsWith("audio/")) {
+    return <audio src={url} controls className="mt-1" />;
   }
   return (
     <a
-      href={a.url}
+      href={url}
       target="_blank"
       rel="noreferrer"
+      download={filename}
       className="mt-1 flex w-fit items-center gap-2 rounded-lg border border-space-600 bg-space-800 px-3 py-2 text-sm text-comet-400 hover:border-comet-400"
     >
-      📎 {a.filename} <span className="text-xs text-gray-500">({formatBytes(Number(a.size))})</span>
+      📎 {filename} <span className="text-xs text-gray-500">({formatBytes(Number(size))})</span>
     </a>
+  );
+}
+
+/** Allegato E2EE: scarica il blob cifrato, lo decifra in locale e lo mostra. */
+function EncryptedAttachment({ a, dmPartner }: { a: Attachment; dmPartner?: User }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | undefined;
+    async function load() {
+      if (!dmPartner) {
+        setFailed(true);
+        return;
+      }
+      try {
+        const res = await fetch(a.url);
+        if (!res.ok) throw new Error(String(res.status));
+        const plain = await decryptFileFrom(dmPartner, await res.arrayBuffer());
+        objectUrl = URL.createObjectURL(new Blob([plain], { type: a.mimeType }));
+        if (!cancelled) setUrl(objectUrl);
+      } catch {
+        if (!cancelled) setFailed(true);
+      }
+    }
+    void load();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a.id, dmPartner?.publicKey]);
+
+  if (failed) {
+    return (
+      <p className="mt-1 w-fit rounded-lg border border-space-600 bg-space-800 px-3 py-2 text-sm text-gray-500">
+        🔒 allegato cifrato — non decifrabile su questo dispositivo
+      </p>
+    );
+  }
+  if (!url) {
+    return (
+      <p className="mt-1 w-fit animate-pulse rounded-lg border border-space-600 bg-space-800 px-3 py-2 text-sm text-gray-400">
+        🔒 decifratura di {a.filename}…
+      </p>
+    );
+  }
+  return <MediaView url={url} filename={a.filename} mimeType={a.mimeType} size={a.size} />;
+}
+
+/** Verifica delle chiavi: safety number identico per i due lati della DM. */
+function SafetyModal({ partner, close }: { partner: User; close: () => void }) {
+  const [number, setNumber] = useState<string | null>(null);
+  useEffect(() => {
+    safetyNumberWith(partner)
+      .then(setNumber)
+      .catch(() => setNumber(null));
+  }, [partner.id, partner.publicKey]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={close}>
+      <div
+        className="w-full max-w-md rounded-2xl border border-space-600 bg-space-900 p-6 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 className="mb-2 text-xl font-bold text-white">🛡️ Verifica delle chiavi</h3>
+        <p className="mb-4 text-sm text-gray-400">
+          Confronta questo numero con quello che vede <b>{partner.username}</b> su un canale
+          esterno (di persona, a voce). Se coincide, nessuno si sta intromettendo nella
+          conversazione.
+        </p>
+        <div className="grid grid-cols-4 gap-2 rounded-lg border border-space-600 bg-space-800 p-4 text-center font-mono text-sm text-comet-400">
+          {number ? (
+            number.split(" ").map((g, i) => <span key={i}>{g}</span>)
+          ) : (
+            <span className="col-span-4 text-gray-500">Chiavi non disponibili</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Ricerca full-text nel canale corrente (i messaggi E2EE non sono indicizzati). */
+function SearchPanel({ channelId, e2ee }: { channelId: string; e2ee: boolean }) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<Message[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      if (query.trim().length < 2) {
+        setResults(null);
+        return;
+      }
+      setBusy(true);
+      try {
+        const { data } = await api.get(`/channels/${channelId}/messages/search`, {
+          params: { q: query },
+        });
+        setResults(data.messages);
+      } finally {
+        setBusy(false);
+      }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [query, channelId]);
+
+  return (
+    <div className="border-b border-space-700/50 bg-space-900/80 p-3">
+      <input
+        autoFocus
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Cerca in questo canale…"
+        className="w-full rounded-lg border border-space-600 bg-space-800 px-3 py-2 text-sm text-white outline-none focus:border-nebula-400"
+      />
+      {e2ee && (
+        <p className="mt-1 text-[11px] text-gray-500">
+          🔒 I messaggi cifrati end-to-end non sono ricercabili sul server: il server non li legge.
+        </p>
+      )}
+      {busy && <p className="mt-2 text-xs text-gray-400">Scansione della nebulosa…</p>}
+      {results && (
+        <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
+          {results.length === 0 && <p className="text-sm text-gray-500">Nessun risultato.</p>}
+          {results.map((m) => (
+            <div key={m.id} className="rounded-md bg-space-800/70 px-3 py-2">
+              <p className="text-xs text-nebula-400">
+                {m.author.username} · {new Date(m.createdAt).toLocaleString("it-IT")}
+              </p>
+              <p className="truncate text-sm text-gray-200">{m.content}</p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -223,8 +389,15 @@ function Composer({
     setError(null);
     try {
       for (const file of Array.from(files)) {
+        let toSend: File = file;
         const form = new FormData();
-        form.append("file", file);
+        if (encryptWith) {
+          // E2EE: il file viene cifrato nel browser; il server riceve un blob opaco.
+          const cipher = await encryptFileFor(encryptWith, await file.arrayBuffer());
+          toSend = new File([cipher], file.name, { type: file.type || "application/octet-stream" });
+          form.append("encrypted", "true"); // prima del file: multer legge i campi in ordine
+        }
+        form.append("file", toSend);
         const { data } = await api.post("/uploads", form);
         setPending((p) => [...p, data.attachment]);
       }

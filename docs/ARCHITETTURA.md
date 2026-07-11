@@ -65,12 +65,29 @@ solo ciphertext (`Message.encrypted = true`).
   chiave; i messaggi non decifrabili (es. nuovo dispositivo) mostrano un
   segnaposto, mai un errore.
 
-Limiti dichiarati della v1 — punti della roadmap successiva:
+- **Allegati E2EE (v2)**: nei canali cifrati anche i file vengono cifrati nel
+  browser prima dell'upload (`Attachment.encrypted = true`, blob opaco su
+  MinIO con MIME `application/octet-stream`); il destinatario scarica,
+  decifra in locale e visualizza tramite object URL. Il nome file e il MIME
+  originale restano in chiaro come metadati (compromesso documentato).
+- **Verifica delle chiavi (v2)**: cliccando il badge 🔒 si apre il *safety
+  number* della conversazione — 60 cifre derivate (SHA-256, doppio round)
+  dalle due chiavi pubbliche ordinate, identiche per entrambi i lati. Se i due
+  utenti le confrontano su un canale esterno e coincidono, un MITM sulle
+  chiavi pubblicate è escluso.
+
+Limiti dichiarati — punti della roadmap successiva:
 niente forward secrecy (chiavi statiche, non è il protocollo Signal completo),
-gli **allegati** e i **gruppi** non sono ancora E2EE, la cronologia è leggibile
-solo dai dispositivi che possiedono la chiave privata (niente sync multi-device),
-e non c'è ancora verifica out-of-band delle chiavi (safety numbers): un server
-malevolo potrebbe in teoria sostituire le chiavi pubblicate (MITM).
+i **gruppi** non sono ancora E2EE, la cronologia è leggibile solo dai
+dispositivi che possiedono la chiave privata (niente sync multi-device).
+
+### Ricerca full-text
+
+Colonna generata `Message.searchVector` (`to_tsvector('simple', …)`, indice
+GIN) mantenuta dal database; endpoint `GET /channels/:id/messages/search?q=…`
+con gli stessi controlli d'accesso della cronologia. I messaggi E2EE sono
+esclusi dall'indice by design: il server non può indicizzare ciò che non
+legge (la UI lo spiega nei canali cifrati).
 
 ### Piani e quota
 `config.ts → PLANS` definisce quota e prezzo. Il webhook Stripe aggiorna
@@ -90,10 +107,10 @@ Stripe (Price ID in `.env`), quindi si cambiano senza toccare il codice.
 
 ## Evoluzioni suggerite
 
-1. ~~E2EE sulle DM~~ ✅ fatto (v1) — prossimi passi: forward secrecy (double
-   ratchet/MLS), allegati e gruppi cifrati, verifica delle chiavi (safety
-   numbers), sync multi-device.
-2. **SFU** per stanze vocali grandi + registrazione.
-3. Ricerca full-text dei messaggi (Postgres `tsvector` o Meilisearch).
+1. ~~E2EE sulle DM~~ ✅ v1 — ~~allegati cifrati~~ ✅ v2 — ~~safety numbers~~ ✅ v2
+   — prossimi: forward secrecy (double ratchet/MLS), gruppi cifrati,
+   sync multi-device.
+2. ~~Ricerca full-text dei messaggi~~ ✅ (Postgres `tsvector` + GIN, per canale).
+3. **SFU** per stanze vocali grandi + registrazione.
 4. App mobile (React Native riusando store e API client).
 5. Federazione tra istanze Nebula (in stile Matrix).

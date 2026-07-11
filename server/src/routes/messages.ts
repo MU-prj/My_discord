@@ -25,6 +25,39 @@ export function messagesRouter(io: Server): Router {
   const router = Router();
   router.use(requireAuth);
 
+  // Ricerca full-text nel canale (Postgres tsvector; i messaggi E2EE sono
+  // esclusi by design: il server non può indicizzare ciò che non legge).
+  router.get("/:channelId/messages/search", async (req, res) => {
+    const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
+    if (!channel) {
+      res.status(403).json({ error: "Accesso negato al canale" });
+      return;
+    }
+    const q = String(req.query.q ?? "").trim();
+    if (q.length < 2 || q.length > 200) {
+      res.json({ messages: [] });
+      return;
+    }
+    const rows = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "Message"
+      WHERE "channelId" = ${channel.id}
+        AND "searchVector" @@ plainto_tsquery('simple', ${q})
+      ORDER BY "createdAt" DESC
+      LIMIT 25`;
+    const ids = rows.map((r) => r.id);
+    const found = await prisma.message.findMany({
+      where: { id: { in: ids } },
+      include: MESSAGE_INCLUDE,
+    });
+    const byId = new Map(found.map((m) => [m.id, m]));
+    res.json({
+      messages: ids
+        .map((id) => byId.get(id))
+        .filter((m): m is NonNullable<typeof m> => Boolean(m))
+        .map(serializeMessage),
+    });
+  });
+
   // Cronologia paginata (cursore = id dell'ultimo messaggio caricato)
   router.get("/:channelId/messages", async (req, res) => {
     const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);

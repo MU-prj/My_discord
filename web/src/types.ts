@@ -38,6 +38,7 @@ export interface Attachment {
   filename: string;
   mimeType: string;
   size: string;
+  encrypted?: boolean;
 }
 
 export interface Message {

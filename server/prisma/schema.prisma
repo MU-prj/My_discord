@@ -161,6 +161,8 @@ model Message {
   authorId  String
   content   String
   encrypted Boolean   @default(false) // true = content è ciphertext E2EE (base64)
+  // Colonna generata dal DB per la ricerca full-text (solo messaggi in chiaro)
+  searchVector Unsupported("tsvector")?
   replyToId String?
   editedAt  DateTime?
   createdAt DateTime  @default(now())
@@ -181,6 +183,7 @@ model Attachment {
   filename  String
   mimeType  String
   size      BigInt
+  encrypted Boolean  @default(false) // true = blob cifrato E2EE lato client
   createdAt DateTime @default(now())
 
   message Message? @relation(fields: [messageId], references: [id], onDelete: SetNull)

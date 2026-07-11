@@ -5,6 +5,9 @@ import {
   deriveConversationKey,
   encryptText,
   decryptText,
+  encryptBytes,
+  decryptBytes,
+  safetyNumber,
   type IdentityKeys,
 } from "./primitives";
 
@@ -62,4 +65,22 @@ export async function encryptFor(other: User, plaintext: string): Promise<string
 
 export async function decryptFrom(other: User, payload: string): Promise<string> {
   return decryptText(await conversationKey(other), payload);
+}
+
+/** Cifra un file (byte grezzi) per la DM con `other`. */
+export async function encryptFileFor(
+  other: User,
+  data: ArrayBuffer
+): Promise<Uint8Array<ArrayBuffer>> {
+  return encryptBytes(await conversationKey(other), data);
+}
+
+export async function decryptFileFrom(other: User, payload: ArrayBuffer): Promise<ArrayBuffer> {
+  return decryptBytes(await conversationKey(other), new Uint8Array(payload));
+}
+
+/** Safety number della conversazione con `other` (uguale per entrambi). */
+export async function safetyNumberWith(other: User): Promise<string> {
+  if (!identity || !other.publicKey) throw new Error("Chiavi non disponibili");
+  return safetyNumber(identity.publicJwk, JSON.parse(other.publicKey));
 }

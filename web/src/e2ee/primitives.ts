@@ -60,26 +60,58 @@ export async function deriveConversationKey(
   );
 }
 
-export async function encryptText(key: CryptoKey, plaintext: string): Promise<string> {
+/** Cifra byte arbitrari (file, testo codificato) → IV(12B) ‖ ciphertext. */
+export async function encryptBytes(
+  key: CryptoKey,
+  data: ArrayBuffer | Uint8Array
+): Promise<Uint8Array<ArrayBuffer>> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    key,
-    new TextEncoder().encode(plaintext)
-  );
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data as BufferSource);
   const out = new Uint8Array(iv.length + ct.byteLength);
   out.set(iv);
   out.set(new Uint8Array(ct), iv.length);
-  return toBase64(out);
+  return out;
+}
+
+export async function decryptBytes(key: CryptoKey, payload: Uint8Array): Promise<ArrayBuffer> {
+  if (payload.length < 13) throw new Error("Payload troppo corto");
+  const iv = payload.slice(0, 12);
+  const ct = payload.slice(12);
+  return crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
+}
+
+export async function encryptText(key: CryptoKey, plaintext: string): Promise<string> {
+  return toBase64(await encryptBytes(key, new TextEncoder().encode(plaintext)));
 }
 
 export async function decryptText(key: CryptoKey, payload: string): Promise<string> {
-  const data = fromBase64(payload);
-  if (data.length < 13) throw new Error("Payload troppo corto");
-  const iv = data.slice(0, 12);
-  const ct = data.slice(12);
-  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
-  return new TextDecoder().decode(pt);
+  return new TextDecoder().decode(await decryptBytes(key, fromBase64(payload)));
+}
+
+/**
+ * Safety number (stile Signal): 60 cifre in 12 gruppi da 5, identiche per
+ * entrambi i lati della conversazione. Confrontandole su un canale esterno
+ * (di persona, telefono) si esclude un man-in-the-middle sulle chiavi.
+ */
+export async function safetyNumber(jwkA: JsonWebKey, jwkB: JsonWebKey): Promise<string> {
+  const ser = (j: JsonWebKey) => `${j.crv}|${j.x}|${j.y}`;
+  const [a, b] = [ser(jwkA), ser(jwkB)].sort();
+  const data = new TextEncoder().encode(`nebula-safety-v1|${a}|${b}`);
+  const d1 = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  const round2 = new Uint8Array(d1.length + data.length);
+  round2.set(d1);
+  round2.set(data, d1.length);
+  const d2 = new Uint8Array(await crypto.subtle.digest("SHA-256", round2));
+  const bytes = new Uint8Array(64);
+  bytes.set(d1);
+  bytes.set(d2, 32);
+  const groups: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    let n = 0;
+    for (const byte of bytes.slice(i * 5, i * 5 + 5)) n = n * 256 + byte;
+    groups.push(String(n % 100000).padStart(5, "0"));
+  }
+  return groups.join(" ");
 }
 
 function toBase64(bytes: Uint8Array): string {
