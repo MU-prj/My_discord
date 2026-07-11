@@ -8,8 +8,17 @@ import {
   groupCipherFor,
   safetyNumberWith,
   rewrapGroupKeyFor,
+  encryptFileWithRandomKey,
+  decryptWithRawKey,
   type ChatCipher,
 } from "../e2ee";
+import {
+  signalChannelFor,
+  parseEnvelope,
+  SIG_PREFIX,
+  type SignalChannel,
+  type SignalEnvelope,
+} from "../e2ee/signal";
 import { t, useLang } from "../i18n";
 import type { Attachment, Message, User } from "../types";
 import { Avatar, formatBytes } from "./Sidebar";
@@ -23,22 +32,31 @@ export function Chat() {
   const [showSafety, setShowSafety] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
-  const [cipher, setCipher] = useState<ChatCipher | null>(null);
+  const [crypto, setCrypto] = useState<ChannelCrypto | null>(null);
   useLang((s) => s.lang);
 
-  // Cifrario del canale: pairwise per le DM, chiave di gruppo per i GROUP_DM.
+  // Crittografia del canale: Signal (forward secrecy) o pairwise statico per
+  // le DM, chiave di gruppo per i GROUP_DM.
   useEffect(() => {
-    setCipher(null);
+    setCrypto(null);
     if (!channel) return;
     let cancelled = false;
     if (channel.type === "DM") {
       const partner = (channel.members ?? []).find(
         (m) => m.id !== useStore.getState().me?.id
       );
-      if (canEncryptWith(partner)) setCipher(dmCipher(partner!));
+      const staticCipher = canEncryptWith(partner) ? dmCipher(partner!) : undefined;
+      if (!partner) return;
+      void signalChannelFor(partner).then((signal) => {
+        if (cancelled) return;
+        if (signal) setCrypto({ kind: "signal", signal, cipher: staticCipher });
+        else if (staticCipher) setCrypto({ kind: "static", cipher: staticCipher });
+      });
+      // Nel frattempo abilita subito il fallback statico, se disponibile
+      if (staticCipher) setCrypto({ kind: "static", cipher: staticCipher });
     } else if (channel.type === "GROUP_DM") {
       void groupCipherFor(channel.id).then((c) => {
-        if (!cancelled) setCipher(c);
+        if (!cancelled && c) setCrypto({ kind: "static", cipher: c });
       });
     }
     return () => {
@@ -89,7 +107,8 @@ export function Chat() {
     channel.type === "DM"
       ? (channel.members ?? []).find((m) => m.id !== store.me?.id)
       : undefined;
-  const e2ee = cipher !== null;
+  const e2ee = crypto !== null;
+  const fs = crypto?.kind === "signal";
   const title = dmPartner?.username ?? channel.name ?? "canale";
 
   return (
@@ -100,10 +119,10 @@ export function Chat() {
         {e2ee && (
           <button
             onClick={() => dmPartner && setShowSafety(true)}
-            title={dmPartner ? t("e2eeBadgeDm") : t("e2eeBadgeGroup")}
+            title={fs ? t("e2eeBadgeSignal") : dmPartner ? t("e2eeBadgeDm") : t("e2eeBadgeGroup")}
             className="rounded bg-green-500/15 px-1.5 py-0.5 text-xs text-green-400 transition hover:bg-green-500/30"
           >
-            🔒 E2EE
+            {fs ? "🔒 E2EE·FS" : "🔒 E2EE"}
           </button>
         )}
         {channel.topic && <span className="truncate text-sm text-gray-500">— {channel.topic}</span>}
@@ -141,7 +160,7 @@ export function Chat() {
             key={m.id}
             msg={m}
             compact={messages[i - 1]?.author.id === m.author.id}
-            cipher={cipher ?? undefined}
+            crypto={crypto ?? undefined}
           />
         ))}
         <div ref={bottomRef} />
@@ -158,51 +177,74 @@ export function Chat() {
       <Composer
         channelId={channel.id}
         placeholder={t(e2ee ? "messageEncIn" : "messageIn", { name: title })}
-        cipher={cipher ?? undefined}
+        crypto={crypto ?? undefined}
       />
     </div>
   );
 }
 
+/** Crittografia attiva sul canale: statica (v1/gruppi) o Signal con fallback statico. */
+export interface ChannelCrypto {
+  kind: "static" | "signal";
+  cipher?: ChatCipher; // fallback per messaggi v1 e allegati senza chiave nell'envelope
+  signal?: SignalChannel;
+}
+
+interface DecryptedView {
+  text: string;
+  fileKeys?: Record<string, string>; // attachmentId → chiave AES base64 (solo Signal)
+}
+
 /**
- * Testo del messaggio pronto per la visualizzazione: decifra i messaggi E2EE
- * con il cifrario del canale (pairwise nelle DM, chiave di gruppo nei gruppi).
+ * Contenuto del messaggio pronto per la visualizzazione: decifra i messaggi
+ * E2EE con il meccanismo giusto (ratchet Signal con cache locale, oppure
+ * cifrario statico) e restituisce anche le chiavi degli allegati Signal.
  */
-function useDisplayText(msg: Message, cipher?: ChatCipher): string {
-  const [text, setText] = useState(msg.encrypted ? "🔒 …" : msg.content);
+function useDecrypted(msg: Message, crypto?: ChannelCrypto): DecryptedView {
+  const [view, setView] = useState<DecryptedView>(
+    msg.encrypted ? { text: "🔒 …" } : { text: msg.content }
+  );
   useEffect(() => {
     let cancelled = false;
     if (!msg.encrypted) {
-      setText(msg.content);
+      setView({ text: msg.content });
       return;
     }
-    if (!cipher) {
-      setText(t("encMessage"));
-      return;
+    async function decode(): Promise<DecryptedView> {
+      if (msg.content.startsWith(SIG_PREFIX)) {
+        if (!crypto?.signal) return { text: t("encMessage") };
+        const plaintext = await crypto.signal.decrypt(msg.id, msg.author.id, msg.content);
+        const env: SignalEnvelope = parseEnvelope(plaintext);
+        return {
+          text: env.t,
+          fileKeys: Object.fromEntries((env.a ?? []).map((x) => [x.id, x.k])),
+        };
+      }
+      if (!crypto?.cipher) return { text: t("encMessage") };
+      return { text: await crypto.cipher.decryptText(msg.content) };
     }
-    cipher
-      .decryptText(msg.content)
-      .then((pt) => !cancelled && setText(pt))
-      .catch(() => !cancelled && setText(t("encNotDecryptable")));
+    decode()
+      .then((v) => !cancelled && setView(v))
+      .catch(() => !cancelled && setView({ text: t("encNotDecryptable") }));
     return () => {
       cancelled = true;
     };
-  }, [msg.id, msg.content, msg.encrypted, cipher]);
-  return text;
+  }, [msg.id, msg.content, msg.encrypted, crypto]);
+  return view;
 }
 
 function MessageRow({
   msg,
   compact,
-  cipher,
+  crypto,
 }: {
   msg: Message;
   compact: boolean;
-  cipher?: ChatCipher;
+  crypto?: ChannelCrypto;
 }) {
   const me = useStore((s) => s.me);
   const mine = msg.author.id === me?.id;
-  const displayText = useDisplayText(msg, cipher);
+  const { text: displayText, fileKeys } = useDecrypted(msg, crypto);
 
   async function remove() {
     if (!confirm(t("deleteMsgConfirm"))) return;
@@ -229,7 +271,7 @@ function MessageRow({
         )}
         {msg.attachments.map((a) =>
           a.encrypted ? (
-            <EncryptedAttachment key={a.id} a={a} cipher={cipher} />
+            <EncryptedAttachment key={a.id} a={a} cipher={crypto?.cipher} fileKey={fileKeys?.[a.id]} />
           ) : (
             <MediaView key={a.id} url={a.url} filename={a.filename} mimeType={a.mimeType} size={a.size} />
           )
@@ -276,8 +318,20 @@ function MediaView(props: { url: string; filename: string; mimeType: string; siz
   );
 }
 
-/** Allegato E2EE: scarica il blob cifrato, lo decifra in locale e lo mostra. */
-function EncryptedAttachment({ a, cipher }: { a: Attachment; cipher?: ChatCipher }) {
+/**
+ * Allegato E2EE: scarica il blob cifrato, lo decifra in locale e lo mostra.
+ * Con `fileKey` (Signal) usa la chiave monouso dell'envelope; altrimenti
+ * il cifrario statico del canale.
+ */
+function EncryptedAttachment({
+  a,
+  cipher,
+  fileKey,
+}: {
+  a: Attachment;
+  cipher?: ChatCipher;
+  fileKey?: string;
+}) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -285,14 +339,17 @@ function EncryptedAttachment({ a, cipher }: { a: Attachment; cipher?: ChatCipher
     let cancelled = false;
     let objectUrl: string | undefined;
     async function load() {
-      if (!cipher) {
+      if (!cipher && !fileKey) {
         setFailed(true);
         return;
       }
       try {
         const res = await fetch(a.url);
         if (!res.ok) throw new Error(String(res.status));
-        const plain = await cipher.decryptFile(await res.arrayBuffer());
+        const encryptedBuf = await res.arrayBuffer();
+        const plain = fileKey
+          ? await decryptWithRawKey(fileKey, encryptedBuf)
+          : await cipher!.decryptFile(encryptedBuf);
         objectUrl = URL.createObjectURL(new Blob([plain], { type: a.mimeType }));
         if (!cancelled) setUrl(objectUrl);
       } catch {
@@ -305,7 +362,7 @@ function EncryptedAttachment({ a, cipher }: { a: Attachment; cipher?: ChatCipher
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [a.id, cipher]);
+  }, [a.id, cipher, fileKey]);
 
   if (failed) {
     return (
@@ -464,17 +521,22 @@ function AddMemberPanel({
   );
 }
 
+interface PendingFile {
+  attachment: Attachment;
+  fileKey?: string; // chiave AES monouso (solo modalità Signal)
+}
+
 function Composer({
   channelId,
   placeholder,
-  cipher,
+  crypto,
 }: {
   channelId: string;
   placeholder: string;
-  cipher?: ChatCipher;
+  crypto?: ChannelCrypto;
 }) {
   const [text, setText] = useState("");
-  const [pending, setPending] = useState<Attachment[]>([]);
+  const [pending, setPending] = useState<PendingFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -486,16 +548,23 @@ function Composer({
     try {
       for (const file of Array.from(files)) {
         let toSend: File = file;
+        let fileKey: string | undefined;
         const form = new FormData();
-        if (cipher) {
-          // E2EE: il file viene cifrato nel browser; il server riceve un blob opaco.
-          const sealed = await cipher.encryptFile(await file.arrayBuffer());
-          toSend = new File([sealed], file.name, { type: file.type || "application/octet-stream" });
+        if (crypto?.kind === "signal") {
+          // Signal: chiave casuale per file, trasportata nell'envelope a ratchet.
+          const { cipherBytes, keyB64 } = await encryptFileWithRandomKey(await file.arrayBuffer());
+          toSend = new File([cipherBytes], file.name, { type: file.type || "application/octet-stream" });
+          fileKey = keyB64;
           form.append("encrypted", "true"); // prima del file: multer legge i campi in ordine
+        } else if (crypto?.cipher) {
+          // E2EE statico: il file viene cifrato nel browser con la chiave del canale.
+          const sealed = await crypto.cipher.encryptFile(await file.arrayBuffer());
+          toSend = new File([sealed], file.name, { type: file.type || "application/octet-stream" });
+          form.append("encrypted", "true");
         }
         form.append("file", toSend);
         const { data } = await api.post("/uploads", form);
-        setPending((p) => [...p, data.attachment]);
+        setPending((p) => [...p, { attachment: data.attachment, fileKey }]);
       }
     } catch (e: any) {
       setError(e.response?.data?.error ?? t("uploadFailed"));
@@ -508,15 +577,33 @@ function Composer({
     let content = text.trim();
     if (!content && pending.length === 0) return;
     setText("");
-    const attachmentIds = pending.map((a) => a.id);
+    const files = pending;
+    const attachmentIds = files.map((f) => f.attachment.id);
     setPending([]);
     try {
       let encrypted = false;
-      if (cipher && content) {
-        content = await cipher.encryptText(content);
+      let sentEnvelope: string | null = null;
+      if (crypto?.kind === "signal" && crypto.signal) {
+        const envelope = JSON.stringify({
+          t: content,
+          ...(files.length > 0
+            ? { a: files.map((f) => ({ id: f.attachment.id, k: f.fileKey ?? "" })) }
+            : {}),
+        });
+        content = await crypto.signal.encrypt(envelope);
+        sentEnvelope = envelope;
+        encrypted = true;
+      } else if (crypto?.cipher && content) {
+        content = await crypto.cipher.encryptText(content);
         encrypted = true;
       }
-      await api.post(`/channels/${channelId}/messages`, { content, encrypted, attachmentIds });
+      const { data } = await api.post(`/channels/${channelId}/messages`, {
+        content,
+        encrypted,
+        attachmentIds,
+      });
+      // Il ratchet è indirizzato al partner: il mittente conserva il testo in cache locale.
+      if (sentEnvelope && crypto?.signal) crypto.signal.cacheSent(data.message.id, sentEnvelope);
     } catch (e: any) {
       setError(e.response?.data?.error ?? t("sendFailed"));
     }
@@ -542,14 +629,16 @@ function Composer({
     >
       {pending.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-2">
-          {pending.map((a) => (
+          {pending.map((f) => (
             <span
-              key={a.id}
+              key={f.attachment.id}
               className="flex items-center gap-1 rounded-md border border-space-600 bg-space-800 px-2 py-1 text-xs text-gray-300"
             >
-              📎 {a.filename}
+              📎 {f.attachment.filename}
               <button
-                onClick={() => setPending((p) => p.filter((x) => x.id !== a.id))}
+                onClick={() =>
+                  setPending((p) => p.filter((x) => x.attachment.id !== f.attachment.id))
+                }
                 className="ml-1 text-gray-500 hover:text-red-400"
               >
                 ✕

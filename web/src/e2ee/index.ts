@@ -100,6 +100,26 @@ export async function importIdentity(payload: string, passphrase: string): Promi
   groupKeyCache.clear();
 }
 
+// ---- Allegati con chiave casuale (usati dal canale Signal) ----
+
+/** Cifra un file con una chiave AES-GCM monouso; la chiave viaggia nell'envelope a ratchet. */
+export async function encryptFileWithRandomKey(
+  data: ArrayBuffer
+): Promise<{ cipherBytes: Uint8Array<ArrayBuffer>; keyB64: string }> {
+  const { key, raw } = await generateGroupKey();
+  return { cipherBytes: await encryptBytes(key, data), keyB64: toBase64(new Uint8Array(raw)) };
+}
+
+export async function decryptWithRawKey(keyB64: string, data: ArrayBuffer): Promise<ArrayBuffer> {
+  const rawBytes = fromBase64(keyB64);
+  const buffer = rawBytes.buffer.slice(
+    rawBytes.byteOffset,
+    rawBytes.byteOffset + rawBytes.byteLength
+  ) as ArrayBuffer;
+  const key = await importGroupKey(buffer);
+  return decryptBytes(key, new Uint8Array(data));
+}
+
 // ---- Cifrario unificato per canale (DM pairwise o gruppo) ----
 
 export interface ChatCipher {

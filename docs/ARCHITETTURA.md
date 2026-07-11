@@ -90,6 +90,20 @@ solo ciphertext (`Message.encrypted = true`).
   Ogni membro apre il proprio pacchetto in locale e usa la chiave di gruppo
   per testo e allegati; per il server è tutto ciphertext.
 
+- **Forward secrecy con il protocollo Signal (v6)**: nelle DM in cui entrambi
+  hanno pubblicato un pre-key bundle, i messaggi usano **X3DH + Double
+  Ratchet** (libreria `@privacyresearch/libsignal-protocol-typescript`).
+  Il server (`/api/signal/*`) fa solo da distributore di bundle pubblici:
+  le pre-key monouso vengono consegnate una volta sola e cancellate.
+  Semantica fedele a Signal: il ciphertext a ratchet è decifrabile **una sola
+  volta** dal destinatario, quindi la cronologia leggibile vive nella cache
+  locale del dispositivo (chi invia salva il proprio testo, chi riceve lo
+  salva dopo la decifratura); su un dispositivo nuovo i vecchi messaggi FS
+  non sono recuperabili — è il prezzo, voluto, della forward secrecy.
+  Gli allegati viaggiano con una chiave AES monouso trasportata dentro
+  l'envelope a ratchet (formato `sig1:<tipo>:<base64>`, envelope JSON
+  `{t, a:[{id,k}]}`). Badge in chat: **🔒 E2EE·FS**. I messaggi v1
+  preesistenti nella stessa DM restano leggibili con il cifrario statico.
 - **Sync multi-device (v4)**: dal footer utente (🔑) si esporta l'identità
   come backup cifrato con passphrase (PBKDF2-SHA256 310k iterazioni →
   AES-256-GCM, formato `nebula-id-v1:…`); importandolo su un altro
@@ -129,7 +143,9 @@ Stripe (Price ID in `.env`), quindi si cambiano senza toccare il codice.
 
 1. ~~E2EE sulle DM~~ ✅ v1 — ~~allegati cifrati~~ ✅ v2 — ~~safety numbers~~ ✅ v2
    — ~~gruppi cifrati~~ ✅ v3 — ~~sync multi-device~~ ✅ v4 — ~~re-wrap per
-   nuovi membri~~ ✅ v5 — prossimo: forward secrecy (double ratchet/MLS).
+   nuovi membri~~ ✅ v5 — ~~forward secrecy (protocollo Signal)~~ ✅ v6 —
+   prossimi: FS anche sui gruppi (sender key/MLS), safety number unificato
+   sull'identità Signal, cache cronologia FS in IndexedDB cifrato.
 2. ~~Ricerca full-text dei messaggi~~ ✅ (Postgres `tsvector` + GIN, per canale).
 3. ~~SFU per stanze vocali grandi~~ ✅ (LiveKit opzionale) — resta: registrazione.
 4. ~~Moderazione~~ ✅ (kick/ban/trasferimento/eliminazione canali).

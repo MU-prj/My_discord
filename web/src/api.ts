@@ -7,7 +7,8 @@ import axios from "axios";
  */
 export const api = axios.create({ baseURL: "/api" });
 
-let accessToken: string | null = localStorage.getItem("nebula:access");
+let accessToken: string | null =
+  typeof localStorage !== "undefined" ? localStorage.getItem("nebula:access") : null;
 
 export function setTokens(access: string | null, refresh: string | null): void {
   accessToken = access;

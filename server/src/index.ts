@@ -12,6 +12,7 @@ import { messagesRouter } from "./routes/messages";
 import { uploadsRouter } from "./routes/uploads";
 import { billingRouter, billingWebhook } from "./routes/billing";
 import { voiceRouter } from "./routes/voice";
+import { signalRouter } from "./routes/signal";
 import { setupGateway } from "./sockets";
 
 async function main(): Promise<void> {
@@ -38,6 +39,7 @@ async function main(): Promise<void> {
   app.use("/api/uploads", uploadsRouter);
   app.use("/api/billing", billingRouter);
   app.use("/api/voice", voiceRouter);
+  app.use("/api/signal", signalRouter);
 
   // Gestione errori uniforme
   app.use(

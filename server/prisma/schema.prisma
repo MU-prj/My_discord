@@ -61,6 +61,35 @@ model User {
   wrappedKeys    ChannelKey[]    @relation("ChannelKeyWrapper")
   bans           GuildBan[]
   readStates     ReadState[]
+  signalIdentity SignalIdentity?
+  signalPreKeys  SignalPreKey[]
+}
+
+// Protocollo Signal (forward secrecy sulle DM): il server fa solo da
+// distributore di pre-key bundle — non può derivare alcuna chiave di sessione.
+model SignalIdentity {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  registrationId    Int
+  identityKey       String // base64 della chiave pubblica di identità
+  signedPreKeyId    Int
+  signedPreKey      String // base64 chiave pubblica
+  signedPreKeySig   String // base64 firma
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Pre-key monouso: consegnata (e cancellata) alla prima richiesta di sessione.
+model SignalPreKey {
+  id     String @id @default(cuid())
+  userId String
+  keyId  Int
+  pubKey String // base64
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, keyId])
 }
 
 model RefreshToken {
