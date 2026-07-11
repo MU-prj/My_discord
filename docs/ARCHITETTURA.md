@@ -76,10 +76,20 @@ solo ciphertext (`Message.encrypted = true`).
   utenti le confrontano su un canale esterno e coincidono, un MITM sulle
   chiavi pubblicate è escluso.
 
+- **Gruppi cifrati (v3)**: alla creazione di un gruppo, se tutti i membri
+  hanno una chiave pubblica, il creatore genera una chiave AES-256 di canale
+  e la deposita sul server *impacchettata* per ciascun membro con la chiave
+  pairwise ECDH (`ChannelKey`, incluso il self-wrap del creatore). Il server
+  accetta **solo il primo deposito** per canale (un membro non può ruotare la
+  chiave escludendo gli altri) e verifica che i destinatari siano membri.
+  Ogni membro apre il proprio pacchetto in locale e usa la chiave di gruppo
+  per testo e allegati; per il server è tutto ciphertext.
+
 Limiti dichiarati — punti della roadmap successiva:
 niente forward secrecy (chiavi statiche, non è il protocollo Signal completo),
-i **gruppi** non sono ancora E2EE, la cronologia è leggibile solo dai
-dispositivi che possiedono la chiave privata (niente sync multi-device).
+la cronologia è leggibile solo dai dispositivi che possiedono la chiave
+privata (niente sync multi-device), e i gruppi cifrati non supportano
+l'aggiunta di nuovi membri dopo la creazione (richiederebbe il re-wrap).
 
 ### Ricerca full-text
 
@@ -108,8 +118,8 @@ Stripe (Price ID in `.env`), quindi si cambiano senza toccare il codice.
 ## Evoluzioni suggerite
 
 1. ~~E2EE sulle DM~~ ✅ v1 — ~~allegati cifrati~~ ✅ v2 — ~~safety numbers~~ ✅ v2
-   — prossimi: forward secrecy (double ratchet/MLS), gruppi cifrati,
-   sync multi-device.
+   — ~~gruppi cifrati~~ ✅ v3 — prossimi: forward secrecy (double ratchet/MLS),
+   sync multi-device, re-wrap per nuovi membri nei gruppi.
 2. ~~Ricerca full-text dei messaggi~~ ✅ (Postgres `tsvector` + GIN, per canale).
 3. **SFU** per stanze vocali grandi + registrazione.
 4. App mobile (React Native riusando store e API client).

@@ -6,7 +6,8 @@ import { requireAuth } from "../middleware/auth";
 export const usersRouter = Router();
 usersRouter.use(requireAuth);
 
-const SAFE_USER = { id: true, username: true, avatarUrl: true, bio: true } as const;
+// publicKey inclusa: serve al client per impostare l'E2EE di gruppo alla creazione
+const SAFE_USER = { id: true, username: true, avatarUrl: true, bio: true, publicKey: true } as const;
 
 usersRouter.get("/search", async (req, res) => {
   const q = String(req.query.q ?? "").trim();

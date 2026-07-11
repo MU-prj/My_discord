@@ -114,13 +114,30 @@ export async function safetyNumber(jwkA: JsonWebKey, jwkB: JsonWebKey): Promise<
   return groups.join(" ");
 }
 
-function toBase64(bytes: Uint8Array): string {
+/**
+ * Chiave di gruppo: AES-256-GCM generata dal creatore del gruppo, esportata
+ * in raw per essere impacchettata (cifrata) verso ogni membro con la chiave
+ * pairwise ECDH. I membri la importano non-estraibile.
+ */
+export async function generateGroupKey(): Promise<{ key: CryptoKey; raw: ArrayBuffer }> {
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, [
+    "encrypt",
+    "decrypt",
+  ]);
+  return { key, raw: await crypto.subtle.exportKey("raw", key) };
+}
+
+export function importGroupKey(raw: ArrayBuffer): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+export function toBase64(bytes: Uint8Array): string {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin);
 }
 
-function fromBase64(s: string): Uint8Array {
+export function fromBase64(s: string): Uint8Array {
   const bin = atob(s);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);

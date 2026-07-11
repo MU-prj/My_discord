@@ -8,6 +8,10 @@ import {
   encryptBytes,
   decryptBytes,
   safetyNumber,
+  generateGroupKey,
+  importGroupKey,
+  toBase64,
+  fromBase64,
   type IdentityKeys,
 } from "./primitives";
 
@@ -21,23 +25,27 @@ import {
  */
 
 let identity: IdentityKeys | null = null;
+let meId: string | null = null;
 const keyCache = new Map<string, Promise<CryptoKey>>(); // userId → chiave conversazione
+const groupKeyCache = new Map<string, Promise<CryptoKey | null>>(); // channelId → chiave gruppo
 
 function storageKey(meId: string): string {
   return `nebula:e2ee:${meId}`;
 }
 
-export async function ensureIdentity(meId: string): Promise<void> {
-  const stored = localStorage.getItem(storageKey(meId));
+export async function ensureIdentity(userId: string): Promise<void> {
+  meId = userId;
+  const stored = localStorage.getItem(storageKey(userId));
   if (stored) {
     identity = JSON.parse(stored) as IdentityKeys;
   } else {
     identity = await generateIdentity();
-    localStorage.setItem(storageKey(meId), JSON.stringify(identity));
+    localStorage.setItem(storageKey(userId), JSON.stringify(identity));
   }
   // Pubblica (idempotente) la chiave pubblica: il server la mostra ai partner di DM.
   await api.put("/users/me/keys", { publicKey: JSON.stringify(identity.publicJwk) });
   keyCache.clear();
+  groupKeyCache.clear();
 }
 
 export function hasIdentity(): boolean {
@@ -59,28 +67,88 @@ function conversationKey(other: User): Promise<CryptoKey> {
   return cached;
 }
 
-export async function encryptFor(other: User, plaintext: string): Promise<string> {
-  return encryptText(await conversationKey(other), plaintext);
-}
-
-export async function decryptFrom(other: User, payload: string): Promise<string> {
-  return decryptText(await conversationKey(other), payload);
-}
-
-/** Cifra un file (byte grezzi) per la DM con `other`. */
-export async function encryptFileFor(
-  other: User,
-  data: ArrayBuffer
-): Promise<Uint8Array<ArrayBuffer>> {
-  return encryptBytes(await conversationKey(other), data);
-}
-
-export async function decryptFileFrom(other: User, payload: ArrayBuffer): Promise<ArrayBuffer> {
-  return decryptBytes(await conversationKey(other), new Uint8Array(payload));
-}
-
 /** Safety number della conversazione con `other` (uguale per entrambi). */
 export async function safetyNumberWith(other: User): Promise<string> {
   if (!identity || !other.publicKey) throw new Error("Chiavi non disponibili");
   return safetyNumber(identity.publicJwk, JSON.parse(other.publicKey));
+}
+
+// ---- Cifrario unificato per canale (DM pairwise o gruppo) ----
+
+export interface ChatCipher {
+  encryptText(plaintext: string): Promise<string>;
+  decryptText(payload: string): Promise<string>;
+  encryptFile(data: ArrayBuffer): Promise<Uint8Array<ArrayBuffer>>;
+  decryptFile(data: ArrayBuffer): Promise<ArrayBuffer>;
+}
+
+function cipherFromKey(key: Promise<CryptoKey>): ChatCipher {
+  return {
+    encryptText: async (pt) => encryptText(await key, pt),
+    decryptText: async (ct) => decryptText(await key, ct),
+    encryptFile: async (data) => encryptBytes(await key, data),
+    decryptFile: async (data) => decryptBytes(await key, new Uint8Array(data)),
+  };
+}
+
+/** Cifrario della DM 1:1 con `other`. */
+export function dmCipher(other: User): ChatCipher {
+  return cipherFromKey(conversationKey(other));
+}
+
+/** Chiave pairwise verso un utente qualsiasi (me compreso: ECDH con se stessi è valido). */
+function pairwiseKey(userId: string, publicKeyJson: string): Promise<CryptoKey> {
+  if (!identity) return Promise.reject(new Error("Identità E2EE assente"));
+  if (userId === meId) {
+    return deriveConversationKey(identity.privateJwk, identity.publicJwk);
+  }
+  return conversationKey({ id: userId, publicKey: publicKeyJson } as User);
+}
+
+/**
+ * Attiva l'E2EE su un gruppo appena creato: genera la chiave AES del canale
+ * e la deposita impacchettata per ogni membro (creatore incluso).
+ * Restituisce false (gruppo in chiaro) se qualche membro non ha una chiave pubblica.
+ */
+export async function setupGroupEncryption(channelId: string, members: User[]): Promise<boolean> {
+  if (!identity || !meId) return false;
+  const others = members.filter((m) => m.id !== meId);
+  if (!others.every((m) => m.publicKey)) return false;
+  const { raw } = await generateGroupKey();
+  const wrapFor = async (userId: string, publicKeyJson: string) => ({
+    userId,
+    wrappedKey: toBase64(await encryptBytes(await pairwiseKey(userId, publicKeyJson), raw)),
+  });
+  const keys = await Promise.all([
+    wrapFor(meId, JSON.stringify(identity.publicJwk)),
+    ...others.map((m) => wrapFor(m.id, m.publicKey!)),
+  ]);
+  try {
+    await api.post(`/channels/${channelId}/keys`, { keys });
+    groupKeyCache.delete(channelId);
+    return true;
+  } catch {
+    return false; // chiavi già depositate o errore: il gruppo resta in chiaro
+  }
+}
+
+/** Cifrario del gruppo, se il gruppo è cifrato e questa identità può aprirlo. */
+export function groupCipherFor(channelId: string): Promise<ChatCipher | null> {
+  let cached = groupKeyCache.get(channelId);
+  if (!cached) {
+    cached = (async () => {
+      if (!identity) return null;
+      const { data } = await api.get(`/channels/${channelId}/keys/me`);
+      if (!data.key?.wrappedKey || !data.key.wrappedBy?.publicKey) return null;
+      try {
+        const k = await pairwiseKey(data.key.wrappedBy.id, data.key.wrappedBy.publicKey);
+        const raw = await decryptBytes(k, fromBase64(data.key.wrappedKey));
+        return importGroupKey(raw);
+      } catch {
+        return null; // identità diversa da quella con cui è stata impacchettata
+      }
+    })();
+    groupKeyCache.set(channelId, cached);
+  }
+  return cached.then((key) => (key ? cipherFromKey(Promise.resolve(key)) : null));
 }

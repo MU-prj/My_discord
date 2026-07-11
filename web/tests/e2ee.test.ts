@@ -7,6 +7,8 @@ import {
   encryptBytes,
   decryptBytes,
   safetyNumber,
+  generateGroupKey,
+  importGroupKey,
 } from "../src/e2ee/primitives";
 
 describe("E2EE — primitive", () => {
@@ -84,6 +86,41 @@ describe("E2EE — primitive", () => {
     expect(await safetyNumber(a.publicJwk, b.publicJwk)).not.toBe(
       await safetyNumber(a.publicJwk, c.publicJwk)
     );
+  });
+
+  it("E2EE di gruppo: wrap della chiave per un membro e unwrap dall'altro lato", async () => {
+    const creator = await generateIdentity();
+    const member = await generateIdentity();
+    const { key, raw } = await generateGroupKey();
+    // Il creatore impacchetta la chiave di gruppo per il membro…
+    const kWrap = await deriveConversationKey(creator.privateJwk, member.publicJwk);
+    const wrapped = await encryptBytes(kWrap, raw);
+    // …il membro la apre con la pairwise inversa e legge i messaggi del gruppo.
+    const kUnwrap = await deriveConversationKey(member.privateJwk, creator.publicJwk);
+    const groupKey = await importGroupKey(await decryptBytes(kUnwrap, wrapped));
+    const ct = await encryptText(key, "coordinate della base segreta 🛰️");
+    expect(await decryptText(groupKey, ct)).toBe("coordinate della base segreta 🛰️");
+  });
+
+  it("E2EE di gruppo: il creatore può auto-impacchettarsi la chiave (ECDH con se stesso)", async () => {
+    const creator = await generateIdentity();
+    const { key, raw } = await generateGroupKey();
+    const kSelf = await deriveConversationKey(creator.privateJwk, creator.publicJwk);
+    const wrapped = await encryptBytes(kSelf, raw);
+    const reopened = await importGroupKey(await decryptBytes(kSelf, wrapped));
+    const ct = await encryptText(key, "promemoria personale");
+    expect(await decryptText(reopened, ct)).toBe("promemoria personale");
+  });
+
+  it("E2EE di gruppo: un non-membro non può aprire la chiave impacchettata", async () => {
+    const creator = await generateIdentity();
+    const member = await generateIdentity();
+    const outsider = await generateIdentity();
+    const { raw } = await generateGroupKey();
+    const kWrap = await deriveConversationKey(creator.privateJwk, member.publicJwk);
+    const wrapped = await encryptBytes(kWrap, raw);
+    const kOutsider = await deriveConversationKey(outsider.privateJwk, creator.publicJwk);
+    await expect(decryptBytes(kOutsider, wrapped)).rejects.toThrow();
   });
 
   it("la JWK pubblica non contiene la componente privata", async () => {

@@ -57,6 +57,8 @@ model User {
   invitesCreated Invite[]
   subscription   Subscription?
   refreshTokens  RefreshToken[]
+  channelKeys    ChannelKey[]    @relation("ChannelKeyUser")
+  wrappedKeys    ChannelKey[]    @relation("ChannelKeyWrapper")
 }
 
 model RefreshToken {
@@ -139,8 +141,27 @@ model Channel {
   guild    Guild?          @relation(fields: [guildId], references: [id], onDelete: Cascade)
   members  ChannelMember[]
   messages Message[]
+  keys     ChannelKey[]
 
   @@index([guildId])
+}
+
+// E2EE di gruppo: la chiave AES del canale, cifrata ("wrapped") dal creatore
+// per ciascun membro con la chiave pairwise ECDH. Il server non può aprirla.
+model ChannelKey {
+  id          String   @id @default(cuid())
+  channelId   String
+  userId      String // destinatario della chiave
+  wrappedById String // chi ha impacchettato (serve per derivare la chiave pairwise)
+  wrappedKey  String // base64(IV ‖ chiave AES cifrata)
+  createdAt   DateTime @default(now())
+
+  channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user      User    @relation("ChannelKeyUser", fields: [userId], references: [id], onDelete: Cascade)
+  wrappedBy User    @relation("ChannelKeyWrapper", fields: [wrappedById], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@index([userId])
 }
 
 model ChannelMember {

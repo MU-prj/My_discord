@@ -4,11 +4,10 @@ import { useStore } from "../store";
 import { getSocket } from "../socket";
 import {
   canEncryptWith,
-  encryptFor,
-  decryptFrom,
-  encryptFileFor,
-  decryptFileFrom,
+  dmCipher,
+  groupCipherFor,
   safetyNumberWith,
+  type ChatCipher,
 } from "../e2ee";
 import type { Attachment, Message, User } from "../types";
 import { Avatar, formatBytes } from "./Sidebar";
@@ -21,6 +20,27 @@ export function Chat() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const [showSafety, setShowSafety] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [cipher, setCipher] = useState<ChatCipher | null>(null);
+
+  // Cifrario del canale: pairwise per le DM, chiave di gruppo per i GROUP_DM.
+  useEffect(() => {
+    setCipher(null);
+    if (!channel) return;
+    let cancelled = false;
+    if (channel.type === "DM") {
+      const partner = (channel.members ?? []).find(
+        (m) => m.id !== useStore.getState().me?.id
+      );
+      if (canEncryptWith(partner)) setCipher(dmCipher(partner!));
+    } else if (channel.type === "GROUP_DM") {
+      void groupCipherFor(channel.id).then((c) => {
+        if (!cancelled) setCipher(c);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [channel?.id]);
 
   useEffect(() => {
     if (!channel) return;
@@ -58,7 +78,7 @@ export function Chat() {
     channel.type === "DM"
       ? (channel.members ?? []).find((m) => m.id !== store.me?.id)
       : undefined;
-  const e2ee = channel.type === "DM" && canEncryptWith(dmPartner);
+  const e2ee = cipher !== null;
   const title = dmPartner?.username ?? channel.name ?? "canale";
 
   return (
@@ -68,8 +88,12 @@ export function Chat() {
         <h3 className="font-bold text-white">{title}</h3>
         {e2ee && (
           <button
-            onClick={() => setShowSafety(true)}
-            title="Cifratura end-to-end attiva (testo e allegati). Clicca per verificare le chiavi."
+            onClick={() => dmPartner && setShowSafety(true)}
+            title={
+              dmPartner
+                ? "Cifratura end-to-end attiva (testo e allegati). Clicca per verificare le chiavi."
+                : "Gruppo cifrato end-to-end: testo e allegati sono illeggibili per il server."
+            }
             className="rounded bg-green-500/15 px-1.5 py-0.5 text-xs text-green-400 transition hover:bg-green-500/30"
           >
             🔒 E2EE
@@ -96,7 +120,7 @@ export function Chat() {
             key={m.id}
             msg={m}
             compact={messages[i - 1]?.author.id === m.author.id}
-            dmPartner={dmPartner}
+            cipher={cipher ?? undefined}
           />
         ))}
         <div ref={bottomRef} />
@@ -113,7 +137,7 @@ export function Chat() {
       <Composer
         channelId={channel.id}
         placeholder={`Messaggio ${e2ee ? "cifrato " : ""}in ${title}`}
-        encryptWith={e2ee ? dmPartner : undefined}
+        cipher={cipher ?? undefined}
       />
     </div>
   );
@@ -121,9 +145,9 @@ export function Chat() {
 
 /**
  * Testo del messaggio pronto per la visualizzazione: decifra i messaggi E2EE
- * (la chiave di conversazione è simmetrica, vale per entrambi gli autori).
+ * con il cifrario del canale (pairwise nelle DM, chiave di gruppo nei gruppi).
  */
-function useDisplayText(msg: Message, dmPartner?: User): string {
+function useDisplayText(msg: Message, cipher?: ChatCipher): string {
   const [text, setText] = useState(msg.encrypted ? "🔒 …" : msg.content);
   useEffect(() => {
     let cancelled = false;
@@ -131,32 +155,33 @@ function useDisplayText(msg: Message, dmPartner?: User): string {
       setText(msg.content);
       return;
     }
-    if (!dmPartner) {
+    if (!cipher) {
       setText("🔒 messaggio cifrato");
       return;
     }
-    decryptFrom(dmPartner, msg.content)
+    cipher
+      .decryptText(msg.content)
       .then((pt) => !cancelled && setText(pt))
       .catch(() => !cancelled && setText("🔒 non decifrabile su questo dispositivo"));
     return () => {
       cancelled = true;
     };
-  }, [msg.id, msg.content, msg.encrypted, dmPartner?.publicKey]);
+  }, [msg.id, msg.content, msg.encrypted, cipher]);
   return text;
 }
 
 function MessageRow({
   msg,
   compact,
-  dmPartner,
+  cipher,
 }: {
   msg: Message;
   compact: boolean;
-  dmPartner?: User;
+  cipher?: ChatCipher;
 }) {
   const me = useStore((s) => s.me);
   const mine = msg.author.id === me?.id;
-  const displayText = useDisplayText(msg, dmPartner);
+  const displayText = useDisplayText(msg, cipher);
 
   async function remove() {
     if (!confirm("Eliminare questo messaggio?")) return;
@@ -183,7 +208,7 @@ function MessageRow({
         )}
         {msg.attachments.map((a) =>
           a.encrypted ? (
-            <EncryptedAttachment key={a.id} a={a} dmPartner={dmPartner} />
+            <EncryptedAttachment key={a.id} a={a} cipher={cipher} />
           ) : (
             <MediaView key={a.id} url={a.url} filename={a.filename} mimeType={a.mimeType} size={a.size} />
           )
@@ -231,7 +256,7 @@ function MediaView(props: { url: string; filename: string; mimeType: string; siz
 }
 
 /** Allegato E2EE: scarica il blob cifrato, lo decifra in locale e lo mostra. */
-function EncryptedAttachment({ a, dmPartner }: { a: Attachment; dmPartner?: User }) {
+function EncryptedAttachment({ a, cipher }: { a: Attachment; cipher?: ChatCipher }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -239,14 +264,14 @@ function EncryptedAttachment({ a, dmPartner }: { a: Attachment; dmPartner?: User
     let cancelled = false;
     let objectUrl: string | undefined;
     async function load() {
-      if (!dmPartner) {
+      if (!cipher) {
         setFailed(true);
         return;
       }
       try {
         const res = await fetch(a.url);
         if (!res.ok) throw new Error(String(res.status));
-        const plain = await decryptFileFrom(dmPartner, await res.arrayBuffer());
+        const plain = await cipher.decryptFile(await res.arrayBuffer());
         objectUrl = URL.createObjectURL(new Blob([plain], { type: a.mimeType }));
         if (!cancelled) setUrl(objectUrl);
       } catch {
@@ -259,7 +284,7 @@ function EncryptedAttachment({ a, dmPartner }: { a: Attachment; dmPartner?: User
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [a.id, dmPartner?.publicKey]);
+  }, [a.id, cipher]);
 
   if (failed) {
     return (
@@ -371,11 +396,11 @@ function SearchPanel({ channelId, e2ee }: { channelId: string; e2ee: boolean }) 
 function Composer({
   channelId,
   placeholder,
-  encryptWith,
+  cipher,
 }: {
   channelId: string;
   placeholder: string;
-  encryptWith?: User;
+  cipher?: ChatCipher;
 }) {
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Attachment[]>([]);
@@ -391,10 +416,10 @@ function Composer({
       for (const file of Array.from(files)) {
         let toSend: File = file;
         const form = new FormData();
-        if (encryptWith) {
+        if (cipher) {
           // E2EE: il file viene cifrato nel browser; il server riceve un blob opaco.
-          const cipher = await encryptFileFor(encryptWith, await file.arrayBuffer());
-          toSend = new File([cipher], file.name, { type: file.type || "application/octet-stream" });
+          const sealed = await cipher.encryptFile(await file.arrayBuffer());
+          toSend = new File([sealed], file.name, { type: file.type || "application/octet-stream" });
           form.append("encrypted", "true"); // prima del file: multer legge i campi in ordine
         }
         form.append("file", toSend);
@@ -416,8 +441,8 @@ function Composer({
     setPending([]);
     try {
       let encrypted = false;
-      if (encryptWith && content) {
-        content = await encryptFor(encryptWith, content);
+      if (cipher && content) {
+        content = await cipher.encryptText(content);
         encrypted = true;
       }
       await api.post(`/channels/${channelId}/messages`, { content, encrypted, attachmentIds });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useStore } from "../store";
+import { setupGroupEncryption } from "../e2ee";
 import type { PlanInfo, User } from "../types";
 import { formatBytes } from "./Sidebar";
 
@@ -272,6 +273,9 @@ function CreateGroup({ close }: { close: () => void }) {
       name: name.trim(),
       memberIds: selected.map((u) => u.id),
     });
+    // Se tutti i membri hanno una chiave pubblica il gruppo nasce cifrato E2EE;
+    // altrimenti resta in chiaro (nessun errore, solo assenza del badge 🔒).
+    await setupGroupEncryption(data.channel.id, data.channel.members ?? []);
     const { data: dms } = await api.get("/channels/dms");
     store.setDms(dms.channels);
     store.setActiveChannel(data.channel);

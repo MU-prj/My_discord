@@ -86,6 +86,72 @@ channelsRouter.post("/dms/:userId", async (req, res) => {
   res.status(201).json({ channel: { ...channel, members: channel.members.map((m) => m.user) } });
 });
 
+// ---- Chiavi E2EE di gruppo ----
+
+const groupKeysSchema = z.object({
+  keys: z
+    .array(z.object({ userId: z.string(), wrappedKey: z.string().min(16).max(4000) }))
+    .min(1)
+    .max(25),
+});
+
+/**
+ * Deposita le chiavi di gruppo impacchettate (una per membro).
+ * Solo il primo deposito è accettato: impedisce a un membro di ruotare la
+ * chiave escludendo gli altri. Il server non può decifrare nulla di ciò
+ * che riceve qui.
+ */
+channelsRouter.post("/:channelId/keys", async (req, res) => {
+  const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
+  if (!channel || channel.type !== "GROUP_DM") {
+    res.status(403).json({ error: "Canale non valido per chiavi di gruppo" });
+    return;
+  }
+  const parsed = groupKeysSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Chiavi non valide" });
+    return;
+  }
+  const existing = await prisma.channelKey.count({ where: { channelId: channel.id } });
+  if (existing > 0) {
+    res.status(409).json({ error: "Chiavi già depositate per questo gruppo" });
+    return;
+  }
+  const members = await prisma.channelMember.findMany({ where: { channelId: channel.id } });
+  const memberIds = new Set(members.map((m) => m.userId));
+  if (!parsed.data.keys.every((k) => memberIds.has(k.userId))) {
+    res.status(400).json({ error: "Le chiavi devono essere destinate ai membri del gruppo" });
+    return;
+  }
+  await prisma.channelKey.createMany({
+    data: parsed.data.keys.map((k) => ({
+      channelId: channel.id,
+      userId: k.userId,
+      wrappedById: req.auth!.sub,
+      wrappedKey: k.wrappedKey,
+    })),
+  });
+  res.status(201).json({ ok: true });
+});
+
+// La mia chiave di gruppo (se il gruppo è cifrato), con la pubblica di chi l'ha impacchettata
+channelsRouter.get("/:channelId/keys/me", async (req, res) => {
+  const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
+  if (!channel) {
+    res.status(403).json({ error: "Accesso negato al canale" });
+    return;
+  }
+  const key = await prisma.channelKey.findUnique({
+    where: { channelId_userId: { channelId: channel.id, userId: req.auth!.sub } },
+    include: { wrappedBy: { select: { id: true, publicKey: true } } },
+  });
+  res.json({
+    key: key
+      ? { wrappedKey: key.wrappedKey, wrappedBy: key.wrappedBy }
+      : null,
+  });
+});
+
 // Crea un gruppo DM
 const groupSchema = z.object({
   name: z.string().min(1).max(100),
