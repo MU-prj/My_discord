@@ -1,0 +1,142 @@
+import { Router } from "express";
+import { z } from "zod";
+import type { Server } from "socket.io";
+import { prisma } from "../lib/prisma";
+import { requireAuth } from "../middleware/auth";
+import { assertChannelAccess } from "./channels";
+
+const SAFE_USER = { id: true, username: true, avatarUrl: true } as const;
+const MESSAGE_INCLUDE = {
+  author: { select: SAFE_USER },
+  attachments: true,
+} as const;
+
+function serializeMessage(m: {
+  attachments: { size: bigint; [k: string]: unknown }[];
+  [k: string]: unknown;
+}) {
+  return {
+    ...m,
+    attachments: m.attachments.map((a) => ({ ...a, size: a.size.toString() })),
+  };
+}
+
+export function messagesRouter(io: Server): Router {
+  const router = Router();
+  router.use(requireAuth);
+
+  // Cronologia paginata (cursore = id dell'ultimo messaggio caricato)
+  router.get("/:channelId/messages", async (req, res) => {
+    const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
+    if (!channel) {
+      res.status(403).json({ error: "Accesso negato al canale" });
+      return;
+    }
+    const cursor = req.query.cursor ? String(req.query.cursor) : undefined;
+    const messages = await prisma.message.findMany({
+      where: { channelId: channel.id },
+      include: MESSAGE_INCLUDE,
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+    });
+    res.json({ messages: messages.reverse().map(serializeMessage) });
+  });
+
+  const sendSchema = z.object({
+    content: z.string().max(4000),
+    attachmentIds: z.array(z.string()).max(10).optional(),
+    replyToId: z.string().optional(),
+  });
+
+  router.post("/:channelId/messages", async (req, res) => {
+    const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
+    if (!channel) {
+      res.status(403).json({ error: "Accesso negato al canale" });
+      return;
+    }
+    const parsed = sendSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Messaggio non valido" });
+      return;
+    }
+    const { content, attachmentIds = [], replyToId } = parsed.data;
+    if (!content.trim() && attachmentIds.length === 0) {
+      res.status(400).json({ error: "Messaggio vuoto" });
+      return;
+    }
+    // Collega solo allegati caricati dall'autore e non ancora usati
+    if (attachmentIds.length > 0) {
+      const owned = await prisma.attachment.count({
+        where: { id: { in: attachmentIds }, ownerId: req.auth!.sub, messageId: null },
+      });
+      if (owned !== attachmentIds.length) {
+        res.status(400).json({ error: "Allegati non validi" });
+        return;
+      }
+    }
+    const message = await prisma.message.create({
+      data: {
+        channelId: channel.id,
+        authorId: req.auth!.sub,
+        content: content.trim(),
+        replyToId,
+        attachments: { connect: attachmentIds.map((id) => ({ id })) },
+      },
+      include: MESSAGE_INCLUDE,
+    });
+    const payload = serializeMessage(message);
+    io.to(`channel:${channel.id}`).emit("message:new", payload);
+    res.status(201).json({ message: payload });
+  });
+
+  router.patch("/:channelId/messages/:messageId", async (req, res) => {
+    const content = String(req.body?.content ?? "").trim();
+    if (!content || content.length > 4000) {
+      res.status(400).json({ error: "Contenuto non valido" });
+      return;
+    }
+    const existing = await prisma.message.findUnique({ where: { id: req.params.messageId } });
+    if (!existing || existing.authorId !== req.auth!.sub || existing.channelId !== req.params.channelId) {
+      res.status(403).json({ error: "Non puoi modificare questo messaggio" });
+      return;
+    }
+    const message = await prisma.message.update({
+      where: { id: existing.id },
+      data: { content, editedAt: new Date() },
+      include: MESSAGE_INCLUDE,
+    });
+    const payload = serializeMessage(message);
+    io.to(`channel:${message.channelId}`).emit("message:updated", payload);
+    res.json({ message: payload });
+  });
+
+  router.delete("/:channelId/messages/:messageId", async (req, res) => {
+    const existing = await prisma.message.findUnique({ where: { id: req.params.messageId } });
+    if (!existing || existing.channelId !== req.params.channelId) {
+      res.status(404).json({ error: "Messaggio non trovato" });
+      return;
+    }
+    if (existing.authorId !== req.auth!.sub) {
+      // Consenti anche a owner/admin del server di moderare
+      const channel = await prisma.channel.findUnique({ where: { id: existing.channelId } });
+      const membership = channel?.guildId
+        ? await prisma.guildMember.findUnique({
+            where: { guildId_userId: { guildId: channel.guildId, userId: req.auth!.sub } },
+          })
+        : null;
+      if (!membership || membership.role === "MEMBER") {
+        res.status(403).json({ error: "Non puoi eliminare questo messaggio" });
+        return;
+      }
+    }
+    await prisma.message.delete({ where: { id: existing.id } });
+    io.to(`channel:${existing.channelId}`).emit("message:deleted", {
+      id: existing.id,
+      channelId: existing.channelId,
+    });
+    res.json({ ok: true });
+  });
+
+  return router;
+}

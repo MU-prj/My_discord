@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+/* Tema "Nebula": scuro, cosmico, con accenti viola/ciano. */
+@theme {
+  --color-space-950: #07070f;
+  --color-space-900: #0b0b18;
+  --color-space-800: #12122a;
+  --color-space-700: #1b1b3a;
+  --color-space-600: #26264f;
+  --color-nebula-500: #8b5cf6;
+  --color-nebula-400: #a78bfa;
+  --color-comet-400: #22d3ee;
+  --color-star-300: #fde68a;
+  --font-display: "Segoe UI", system-ui, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background:
+    radial-gradient(ellipse 80% 50% at 20% -10%, rgba(139, 92, 246, 0.18), transparent),
+    radial-gradient(ellipse 60% 40% at 90% 110%, rgba(34, 211, 238, 0.12), transparent),
+    var(--color-space-950);
+  color: #e5e7eb;
+  font-family: var(--font-display);
+}
+
+/* Scrollbar sottile in tema */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-space-600) transparent;
+}
+
+.starfield::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1px 1px at 12% 22%, #fff9, transparent),
+    radial-gradient(1px 1px at 68% 8%, #fff7, transparent),
+    radial-gradient(1.5px 1.5px at 82% 64%, #fff8, transparent),
+    radial-gradient(1px 1px at 34% 78%, #fff6, transparent),
+    radial-gradient(1px 1px at 52% 42%, #fff5, transparent),
+    radial-gradient(1.5px 1.5px at 8% 88%, #fff7, transparent),
+    radial-gradient(1px 1px at 92% 32%, #fff6, transparent);
+}

@@ -1,0 +1,111 @@
+# Nebula — stack completo self-hosted.
+# Sviluppo locale:  docker compose up -d db minio   (poi npm run dev in server/ e web/)
+# Produzione:       docker compose --profile prod up -d --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nebula
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-nebula-dev-password}
+      POSTGRES_DB: nebula
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nebula"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-nebula}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-nebula-secret}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  server:
+    profiles: ["prod"]
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql://nebula:${DB_PASSWORD:-nebula-dev-password}@db:5432/nebula
+      PORT: 4000
+      WEB_ORIGIN: ${WEB_ORIGIN:-https://example.com}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?definisci JWT_ACCESS_SECRET in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?definisci JWT_REFRESH_SECRET in .env}
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-https://media.example.com}
+      S3_BUCKET: nebula-media
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-nebula}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-nebula-secret}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_PLUS: ${STRIPE_PRICE_PLUS:-}
+      STRIPE_PRICE_PRO: ${STRIPE_PRICE_PRO:-}
+      TURN_URL: ${TURN_URL:-}
+      TURN_USERNAME: ${TURN_USERNAME:-}
+      TURN_PASSWORD: ${TURN_PASSWORD:-}
+    expose:
+      - "4000"
+
+  web:
+    profiles: ["prod"]
+    build: ./web
+    restart: unless-stopped
+    depends_on:
+      - server
+    expose:
+      - "80"
+
+  caddy:
+    profiles: ["prod"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+      - server
+    environment:
+      DOMAIN: ${DOMAIN:-example.com}
+      MEDIA_DOMAIN: ${MEDIA_DOMAIN:-media.example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  coturn:
+    profiles: ["prod"]
+    image: coturn/coturn:latest
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./deploy/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+
+volumes:
+  db-data:
+  minio-data:
+  caddy-data:
+  caddy-config:

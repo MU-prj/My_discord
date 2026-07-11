@@ -1,0 +1,24 @@
+# Reverse proxy con HTTPS automatico (Let's Encrypt).
+# Imposta DOMAIN e MEDIA_DOMAIN nel file .env alla radice del progetto.
+
+{$DOMAIN} {
+    encode zstd gzip
+
+    # API REST e WebSocket → backend
+    handle /api/* {
+        reverse_proxy server:4000
+    }
+    handle /socket.io/* {
+        reverse_proxy server:4000
+    }
+
+    # Tutto il resto → frontend statico
+    handle {
+        reverse_proxy web:80
+    }
+}
+
+# Dominio dedicato ai contenuti multimediali (bucket MinIO in sola lettura)
+{$MEDIA_DOMAIN} {
+    reverse_proxy minio:9000
+}
