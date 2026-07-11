@@ -35,14 +35,22 @@ export const config = {
     username: process.env.TURN_USERNAME ?? "",
     password: process.env.TURN_PASSWORD ?? "",
   },
+  livekit: {
+    // Se configurato, la voce usa l'SFU LiveKit invece della mesh P2P
+    url: process.env.LIVEKIT_URL ?? "",
+    apiKey: process.env.LIVEKIT_API_KEY ?? "",
+    apiSecret: process.env.LIVEKIT_API_SECRET ?? "",
+  },
   maxUploadBytes: parseInt(process.env.MAX_UPLOAD_BYTES ?? String(100 * 1024 * 1024), 10),
 };
 
-// Piani cloud: quota storage in byte e prezzo indicativo (EUR/mese).
+// Piani cloud: quota storage in byte e prezzo (EUR/mese).
+// Prezzi calcolati sui costi reali di storage/VPS/dominio con margine:
+// vedi docs/PIANI.md per il modello economico completo.
 export const PLANS = {
   FREE: { name: "Cadetto", quotaBytes: 1n * 1024n * 1024n * 1024n, priceEur: 0 },
-  PLUS: { name: "Astronauta", quotaBytes: 50n * 1024n * 1024n * 1024n, priceEur: 4.99 },
-  PRO: { name: "Comandante", quotaBytes: 250n * 1024n * 1024n * 1024n, priceEur: 9.99 },
+  PLUS: { name: "Astronauta", quotaBytes: 50n * 1024n * 1024n * 1024n, priceEur: 2.99 },
+  PRO: { name: "Comandante", quotaBytes: 250n * 1024n * 1024n * 1024n, priceEur: 6.99 },
 } as const;
 
 export type PlanKey = keyof typeof PLANS;

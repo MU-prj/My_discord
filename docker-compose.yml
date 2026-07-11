@@ -64,6 +64,9 @@ services:
       TURN_URL: ${TURN_URL:-}
       TURN_USERNAME: ${TURN_USERNAME:-}
       TURN_PASSWORD: ${TURN_PASSWORD:-}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
     expose:
       - "4000"
 
@@ -86,6 +89,7 @@ services:
     environment:
       DOMAIN: ${DOMAIN:-example.com}
       MEDIA_DOMAIN: ${MEDIA_DOMAIN:-media.example.com}
+      LIVEKIT_DOMAIN: ${LIVEKIT_DOMAIN:-livekit.example.com}
     ports:
       - "80:80"
       - "443:443"
@@ -94,6 +98,20 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+
+  # SFU per stanze vocali grandi (facoltativo: senza, la voce usa la mesh P2P)
+  livekit:
+    profiles: ["prod"]
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml"]
+    volumes:
+      - ./deploy/livekit/livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "7881:7881"
+      - "50000-50100:50000-50100/udp"
+    expose:
+      - "7880"
 
   coturn:
     profiles: ["prod"]

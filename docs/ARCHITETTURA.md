@@ -44,10 +44,15 @@ altro. Il server fa solo da rendezvous (`voice:join`, `voice:signal`,
 - Dietro NAT simmetrici serve il relay **TURN** (coturn), le cui credenziali
   arrivano al client nell'evento `ready`.
 
-Limite pratico della mesh: ~6–8 partecipanti per stanza vocale. Oltre,
-il passo successivo è un **SFU** (LiveKit o mediasoup): il gateway di
-segnalazione è già isolato in `server/src/sockets/index.ts` e il client in
-`web/src/webrtc.ts`, quindi la sostituzione è localizzata.
+Limite pratico della mesh: ~6–8 partecipanti per stanza vocale.
+
+**SFU LiveKit (opzionale)**: se `LIVEKIT_URL`/`LIVEKIT_API_KEY`/`LIVEKIT_API_SECRET`
+sono configurati, il client rileva la modalità da `GET /api/voice/config` e la
+voce passa dall'SFU: il backend emette token JWT per stanza (= id del canale,
+con gli stessi controlli d'accesso), il client usa `livekit-client`
+(`web/src/livekit.ts`) con la stessa interfaccia della mesh (`VoiceBackend`).
+La presenza nella sidebar continua a passare dal gateway Socket.IO.
+Senza configurazione, tutto resta in mesh P2P a zero infrastruttura.
 
 ### Cifratura end-to-end delle DM (v1)
 
@@ -123,9 +128,11 @@ Stripe (Price ID in `.env`), quindi si cambiano senza toccare il codice.
 ## Evoluzioni suggerite
 
 1. ~~E2EE sulle DM~~ ✅ v1 — ~~allegati cifrati~~ ✅ v2 — ~~safety numbers~~ ✅ v2
-   — ~~gruppi cifrati~~ ✅ v3 — ~~sync multi-device~~ ✅ v4 — prossimi: forward
-   secrecy (double ratchet/MLS), re-wrap per nuovi membri nei gruppi.
+   — ~~gruppi cifrati~~ ✅ v3 — ~~sync multi-device~~ ✅ v4 — ~~re-wrap per
+   nuovi membri~~ ✅ v5 — prossimo: forward secrecy (double ratchet/MLS).
 2. ~~Ricerca full-text dei messaggi~~ ✅ (Postgres `tsvector` + GIN, per canale).
-3. **SFU** per stanze vocali grandi + registrazione.
-4. App mobile (React Native riusando store e API client).
-5. Federazione tra istanze Nebula (in stile Matrix).
+3. ~~SFU per stanze vocali grandi~~ ✅ (LiveKit opzionale) — resta: registrazione.
+4. ~~Moderazione~~ ✅ (kick/ban/trasferimento/eliminazione canali).
+5. ~~Non letti e notifiche~~ ✅ — ~~i18n it/en/fr/es~~ ✅.
+6. App mobile (React Native riusando store e API client).
+7. Federazione tra istanze Nebula (in stile Matrix).

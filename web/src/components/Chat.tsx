@@ -7,8 +7,10 @@ import {
   dmCipher,
   groupCipherFor,
   safetyNumberWith,
+  rewrapGroupKeyFor,
   type ChatCipher,
 } from "../e2ee";
+import { t, useLang } from "../i18n";
 import type { Attachment, Message, User } from "../types";
 import { Avatar, formatBytes } from "./Sidebar";
 
@@ -20,7 +22,9 @@ export function Chat() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const [showSafety, setShowSafety] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [cipher, setCipher] = useState<ChatCipher | null>(null);
+  useLang((s) => s.lang);
 
   // Cifrario del canale: pairwise per le DM, chiave di gruppo per i GROUP_DM.
   useEffect(() => {
@@ -56,6 +60,13 @@ export function Chat() {
     };
   }, [channel?.id]);
 
+  // Segna come letto: all'apertura del canale e a ogni nuovo messaggio mentre è attivo
+  useEffect(() => {
+    if (!channel) return;
+    useStore.getState().clearUnread(channel.id);
+    void api.post(`/channels/${channel.id}/read`).catch(() => {});
+  }, [channel?.id, messages.length]);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, channel?.id]);
@@ -64,8 +75,8 @@ export function Chat() {
     return (
       <div className="starfield relative flex flex-1 flex-col items-center justify-center text-gray-500">
         <span className="mb-3 text-5xl">🌌</span>
-        <p className="text-lg">Scegli un canale o apri una DM per iniziare.</p>
-        <p className="text-sm">La galassia è tua.</p>
+        <p className="text-lg">{t("chooseChannel")}</p>
+        <p className="text-sm">{t("galaxyYours")}</p>
       </div>
     );
   }
@@ -89,26 +100,36 @@ export function Chat() {
         {e2ee && (
           <button
             onClick={() => dmPartner && setShowSafety(true)}
-            title={
-              dmPartner
-                ? "Cifratura end-to-end attiva (testo e allegati). Clicca per verificare le chiavi."
-                : "Gruppo cifrato end-to-end: testo e allegati sono illeggibili per il server."
-            }
+            title={dmPartner ? t("e2eeBadgeDm") : t("e2eeBadgeGroup")}
             className="rounded bg-green-500/15 px-1.5 py-0.5 text-xs text-green-400 transition hover:bg-green-500/30"
           >
             🔒 E2EE
           </button>
         )}
         {channel.topic && <span className="truncate text-sm text-gray-500">— {channel.topic}</span>}
-        <button
-          onClick={() => setSearchOpen((v) => !v)}
-          title="Cerca nel canale"
-          className="ml-auto text-gray-400 transition hover:text-white"
-        >
-          🔍
-        </button>
+        <span className="ml-auto flex gap-3">
+          {channel.type === "GROUP_DM" && (
+            <button
+              onClick={() => setAddOpen((v) => !v)}
+              title={t("addMember")}
+              className="text-gray-400 transition hover:text-white"
+            >
+              👥+
+            </button>
+          )}
+          <button
+            onClick={() => setSearchOpen((v) => !v)}
+            title={t("searchChannel")}
+            className="text-gray-400 transition hover:text-white"
+          >
+            🔍
+          </button>
+        </span>
       </header>
 
+      {addOpen && channel.type === "GROUP_DM" && (
+        <AddMemberPanel channel={channel} e2ee={e2ee} close={() => setAddOpen(false)} />
+      )}
       {searchOpen && <SearchPanel channelId={channel.id} e2ee={e2ee} />}
       {showSafety && dmPartner && (
         <SafetyModal partner={dmPartner} close={() => setShowSafety(false)} />
@@ -129,14 +150,14 @@ export function Chat() {
       <div className="h-5 px-4 text-xs text-gray-400">
         {typing.length > 0 && (
           <span className="animate-pulse">
-            ✍️ {typing.map((t) => t.username).join(", ")} sta scrivendo…
+            ✍️ {t("typing", { names: typing.map((x) => x.username).join(", ") })}
           </span>
         )}
       </div>
 
       <Composer
         channelId={channel.id}
-        placeholder={`Messaggio ${e2ee ? "cifrato " : ""}in ${title}`}
+        placeholder={t(e2ee ? "messageEncIn" : "messageIn", { name: title })}
         cipher={cipher ?? undefined}
       />
     </div>
@@ -156,13 +177,13 @@ function useDisplayText(msg: Message, cipher?: ChatCipher): string {
       return;
     }
     if (!cipher) {
-      setText("🔒 messaggio cifrato");
+      setText(t("encMessage"));
       return;
     }
     cipher
       .decryptText(msg.content)
       .then((pt) => !cancelled && setText(pt))
-      .catch(() => !cancelled && setText("🔒 non decifrabile su questo dispositivo"));
+      .catch(() => !cancelled && setText(t("encNotDecryptable")));
     return () => {
       cancelled = true;
     };
@@ -184,7 +205,7 @@ function MessageRow({
   const displayText = useDisplayText(msg, cipher);
 
   async function remove() {
-    if (!confirm("Eliminare questo messaggio?")) return;
+    if (!confirm(t("deleteMsgConfirm"))) return;
     await api.delete(`/channels/${msg.channelId}/messages/${msg.id}`);
   }
 
@@ -203,7 +224,7 @@ function MessageRow({
         {msg.content && (
           <p className="whitespace-pre-wrap break-words text-[15px] text-gray-200">
             {displayText}
-            {msg.editedAt && <span className="ml-1 text-[10px] text-gray-500">(modificato)</span>}
+            {msg.editedAt && <span className="ml-1 text-[10px] text-gray-500">{t("edited")}</span>}
           </p>
         )}
         {msg.attachments.map((a) =>
@@ -217,7 +238,7 @@ function MessageRow({
       {mine && (
         <button
           onClick={() => void remove()}
-          title="Elimina"
+          title={t("deleteTooltip")}
           className="hidden self-start text-xs text-gray-500 hover:text-red-400 group-hover:block"
         >
           🗑
@@ -289,14 +310,14 @@ function EncryptedAttachment({ a, cipher }: { a: Attachment; cipher?: ChatCipher
   if (failed) {
     return (
       <p className="mt-1 w-fit rounded-lg border border-space-600 bg-space-800 px-3 py-2 text-sm text-gray-500">
-        🔒 allegato cifrato — non decifrabile su questo dispositivo
+        {t("encAttachment")}
       </p>
     );
   }
   if (!url) {
     return (
       <p className="mt-1 w-fit animate-pulse rounded-lg border border-space-600 bg-space-800 px-3 py-2 text-sm text-gray-400">
-        🔒 decifratura di {a.filename}…
+        {t("encDecrypting", { name: a.filename })}
       </p>
     );
   }
@@ -318,17 +339,15 @@ function SafetyModal({ partner, close }: { partner: User; close: () => void }) {
         className="w-full max-w-md rounded-2xl border border-space-600 bg-space-900 p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 className="mb-2 text-xl font-bold text-white">🛡️ Verifica delle chiavi</h3>
+        <h3 className="mb-2 text-xl font-bold text-white">{t("verifyKeysTitle")}</h3>
         <p className="mb-4 text-sm text-gray-400">
-          Confronta questo numero con quello che vede <b>{partner.username}</b> su un canale
-          esterno (di persona, a voce). Se coincide, nessuno si sta intromettendo nella
-          conversazione.
+          {t("verifyKeysDesc", { name: partner.username })}
         </p>
         <div className="grid grid-cols-4 gap-2 rounded-lg border border-space-600 bg-space-800 p-4 text-center font-mono text-sm text-comet-400">
           {number ? (
             number.split(" ").map((g, i) => <span key={i}>{g}</span>)
           ) : (
-            <span className="col-span-4 text-gray-500">Chiavi non disponibili</span>
+            <span className="col-span-4 text-gray-500">{t("keysUnavailable")}</span>
           )}
         </div>
       </div>
@@ -367,18 +386,14 @@ function SearchPanel({ channelId, e2ee }: { channelId: string; e2ee: boolean }) 
         autoFocus
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Cerca in questo canale…"
+        placeholder={t("searchPlaceholder")}
         className="w-full rounded-lg border border-space-600 bg-space-800 px-3 py-2 text-sm text-white outline-none focus:border-nebula-400"
       />
-      {e2ee && (
-        <p className="mt-1 text-[11px] text-gray-500">
-          🔒 I messaggi cifrati end-to-end non sono ricercabili sul server: il server non li legge.
-        </p>
-      )}
-      {busy && <p className="mt-2 text-xs text-gray-400">Scansione della nebulosa…</p>}
+      {e2ee && <p className="mt-1 text-[11px] text-gray-500">{t("e2eeSearchNote")}</p>}
+      {busy && <p className="mt-2 text-xs text-gray-400">{t("scanning")}</p>}
       {results && (
         <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
-          {results.length === 0 && <p className="text-sm text-gray-500">Nessun risultato.</p>}
+          {results.length === 0 && <p className="text-sm text-gray-500">{t("noResults")}</p>}
           {results.map((m) => (
             <div key={m.id} className="rounded-md bg-space-800/70 px-3 py-2">
               <p className="text-xs text-nebula-400">
@@ -389,6 +404,62 @@ function SearchPanel({ channelId, e2ee }: { channelId: string; e2ee: boolean }) 
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Aggiunta di un membro a un gruppo; se il gruppo è E2EE, fa anche il re-wrap. */
+function AddMemberPanel({
+  channel,
+  e2ee,
+  close,
+}: {
+  channel: { id: string; members?: User[] };
+  e2ee: boolean;
+  close: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<User[]>([]);
+  const store = useStore();
+
+  useEffect(() => {
+    const timer = setTimeout(async () => {
+      if (query.trim().length < 2) return setResults([]);
+      const { data } = await api.get("/users/search", { params: { q: query } });
+      const memberIds = new Set((channel.members ?? []).map((m) => m.id));
+      setResults(data.users.filter((u: User) => !memberIds.has(u.id)));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [query, channel.id]);
+
+  async function add(user: User) {
+    const { data } = await api.post(`/channels/${channel.id}/members`, { userId: user.id });
+    if (e2ee) await rewrapGroupKeyFor(channel.id, user);
+    const { data: dms } = await api.get("/channels/dms");
+    store.setDms(dms.channels);
+    if (data.channel) store.setActiveChannel(data.channel);
+    close();
+  }
+
+  return (
+    <div className="border-b border-space-700/50 bg-space-900/80 p-3">
+      <input
+        autoFocus
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder={t("addPeople")}
+        className="w-full rounded-lg border border-space-600 bg-space-800 px-3 py-2 text-sm text-white outline-none focus:border-nebula-400"
+      />
+      {results.map((u) => (
+        <button
+          key={u.id}
+          onClick={() => void add(u)}
+          className="mt-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-gray-300 hover:bg-space-700"
+        >
+          <Avatar user={u} size={7} /> {u.username}
+          {e2ee && !u.publicKey && <span className="ml-auto text-xs text-yellow-500">⚠️ no E2EE</span>}
+        </button>
+      ))}
     </div>
   );
 }
@@ -427,7 +498,7 @@ function Composer({
         setPending((p) => [...p, data.attachment]);
       }
     } catch (e: any) {
-      setError(e.response?.data?.error ?? "Upload fallito");
+      setError(e.response?.data?.error ?? t("uploadFailed"));
     } finally {
       setUploading(false);
     }
@@ -447,7 +518,7 @@ function Composer({
       }
       await api.post(`/channels/${channelId}/messages`, { content, encrypted, attachmentIds });
     } catch (e: any) {
-      setError(e.response?.data?.error ?? "Invio fallito");
+      setError(e.response?.data?.error ?? t("sendFailed"));
     }
   }
 
@@ -490,7 +561,7 @@ function Composer({
       {error && <p className="mb-1 text-xs text-red-400">{error}</p>}
       <div className="flex items-center gap-2 rounded-xl border border-space-600 bg-space-800 px-3 py-2 focus-within:border-nebula-400">
         <button
-          title="Allega contenuti multimediali"
+          title={t("attach")}
           onClick={() => fileRef.current?.click()}
           disabled={uploading}
           className="text-xl text-gray-400 transition hover:text-comet-400 disabled:animate-pulse"
@@ -513,10 +584,10 @@ function Composer({
               void send();
             }
           }}
-          placeholder={placeholder + " — trascina file per condividerli"}
+          placeholder={`${placeholder} — ${t("dragFiles")}`}
           className="flex-1 bg-transparent text-[15px] text-white outline-none placeholder:text-gray-600"
         />
-        <button onClick={() => void send()} title="Invia" className="text-xl text-nebula-400 hover:text-nebula-500">
+        <button onClick={() => void send()} title={t("send")} className="text-xl text-nebula-400 hover:text-nebula-500">
           🚀
         </button>
       </div>

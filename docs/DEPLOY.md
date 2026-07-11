@@ -18,9 +18,18 @@ Consiglio pratico per partire: **Hetzner CX22** (2 vCPU, 4 GB RAM, 40 GB disco,
 privacy: dati in Europa, GDPR. Quando gli utenti crescono, passa a CX32/CX42 o
 sposta MinIO su un volume dedicato.
 
-> ⚠️ Voce e schermo sono P2P (mesh): il traffico media non passa dal server
-> (tranne quando serve il relay TURN). Con gruppi vocali > 6–8 persone valuta
-> in futuro un SFU (LiveKit/mediasoup) — vedi ARCHITETTURA.md.
+> ⚠️ Voce e schermo di default sono P2P (mesh): il traffico media non passa
+> dal server (tranne il relay TURN). Per stanze vocali > 6–8 persone attiva
+> l'**SFU LiveKit incluso**: genera le chiavi
+> (`docker run --rm livekit/livekit-server generate-keys`), compila
+> `deploy/livekit/livekit.yaml` e le variabili `LIVEKIT_*` in `.env`,
+> aggiungi il record DNS `livekit.` e apri 7881/tcp + 50000-50100/udp.
+>
+> 💡 Per i media conviene **Hetzner Object Storage** (S3-compatibile,
+> ~5 €/TB/mese) al posto di MinIO su disco: punta `S3_ENDPOINT`,
+> `S3_ACCESS_KEY`, `S3_SECRET_KEY` e `S3_PUBLIC_URL` al bucket Hetzner e togli
+> il servizio `minio` dal compose. Il modello dei costi è in
+> [PIANI.md](PIANI.md).
 
 ## 2. Prepara il VPS
 

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../middleware/auth";
 
@@ -86,6 +87,84 @@ channelsRouter.post("/dms/:userId", async (req, res) => {
   res.status(201).json({ channel: { ...channel, members: channel.members.map((m) => m.user) } });
 });
 
+// ---- Non letti ----
+
+// Segna un canale come letto adesso
+channelsRouter.post("/:channelId/read", async (req, res) => {
+  const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
+  if (!channel) {
+    res.status(403).json({ error: "Accesso negato al canale" });
+    return;
+  }
+  await prisma.readState.upsert({
+    where: { userId_channelId: { userId: req.auth!.sub, channelId: channel.id } },
+    update: { lastReadAt: new Date() },
+    create: { userId: req.auth!.sub, channelId: channel.id },
+  });
+  res.json({ ok: true });
+});
+
+// Conteggio dei messaggi non letti per tutti i miei canali
+channelsRouter.get("/unreads", async (req, res) => {
+  const me = req.auth!.sub;
+  const [memberships, dmMemberships] = await Promise.all([
+    prisma.guildMember.findMany({ where: { userId: me }, select: { guildId: true } }),
+    prisma.channelMember.findMany({ where: { userId: me }, select: { channelId: true } }),
+  ]);
+  const guildChannels = await prisma.channel.findMany({
+    where: { guildId: { in: memberships.map((m) => m.guildId) }, type: "TEXT" },
+    select: { id: true, guildId: true },
+  });
+  const ids = [...guildChannels.map((c) => c.id), ...dmMemberships.map((m) => m.channelId)];
+  if (ids.length === 0) {
+    res.json({ unreads: {} });
+    return;
+  }
+  const rows = await prisma.$queryRaw<{ channelId: string; count: bigint }[]>`
+    SELECT m."channelId", COUNT(*) AS count
+    FROM "Message" m
+    LEFT JOIN "ReadState" r ON r."channelId" = m."channelId" AND r."userId" = ${me}
+    WHERE m."channelId" IN (${Prisma.join(ids)})
+      AND m."authorId" <> ${me}
+      AND m."createdAt" > COALESCE(r."lastReadAt", to_timestamp(0))
+    GROUP BY m."channelId"`;
+  const unreads: Record<string, number> = {};
+  for (const r of rows) unreads[r.channelId] = Number(r.count);
+  res.json({ unreads, guildByChannel: Object.fromEntries(guildChannels.map((c) => [c.id, c.guildId])) });
+});
+
+// ---- Membri dei gruppi ----
+
+// Aggiunge un membro a un gruppo (qualsiasi membro può invitare)
+channelsRouter.post("/:channelId/members", async (req, res) => {
+  const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
+  if (!channel || channel.type !== "GROUP_DM") {
+    res.status(403).json({ error: "Canale non valido" });
+    return;
+  }
+  const userId = String(req.body?.userId ?? "");
+  const target = await prisma.user.findUnique({ where: { id: userId } });
+  if (!target) {
+    res.status(404).json({ error: "Utente non trovato" });
+    return;
+  }
+  const already = await prisma.channelMember.findUnique({
+    where: { channelId_userId: { channelId: channel.id, userId } },
+  });
+  if (already) {
+    res.status(409).json({ error: "È già nel gruppo" });
+    return;
+  }
+  await prisma.channelMember.create({ data: { channelId: channel.id, userId } });
+  const updated = await prisma.channel.findUnique({
+    where: { id: channel.id },
+    include: { members: { include: { user: { select: SAFE_USER } } } },
+  });
+  res.status(201).json({
+    channel: updated ? { ...updated, members: updated.members.map((m) => m.user) } : null,
+  });
+});
+
 // ---- Chiavi E2EE di gruppo ----
 
 const groupKeysSchema = z.object({
@@ -130,6 +209,44 @@ channelsRouter.post("/:channelId/keys", async (req, res) => {
       wrappedById: req.auth!.sub,
       wrappedKey: k.wrappedKey,
     })),
+  });
+  res.status(201).json({ ok: true });
+});
+
+/**
+ * Re-wrap per un nuovo membro: chi è già dentro il gruppo cifrato deposita
+ * la chiave di canale impacchettata per l'ultimo arrivato. Consentito solo
+ * se il richiedente possiede una chiave e il destinatario è membro senza chiave.
+ */
+channelsRouter.post("/:channelId/keys/append", async (req, res) => {
+  const channel = await assertChannelAccess(req.params.channelId, req.auth!.sub);
+  if (!channel || channel.type !== "GROUP_DM") {
+    res.status(403).json({ error: "Canale non valido" });
+    return;
+  }
+  const userId = String(req.body?.userId ?? "");
+  const wrappedKey = String(req.body?.wrappedKey ?? "");
+  if (!userId || wrappedKey.length < 16 || wrappedKey.length > 4000) {
+    res.status(400).json({ error: "Dati non validi" });
+    return;
+  }
+  const [myKey, targetMember, targetKey] = await Promise.all([
+    prisma.channelKey.findUnique({
+      where: { channelId_userId: { channelId: channel.id, userId: req.auth!.sub } },
+    }),
+    prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId: channel.id, userId } },
+    }),
+    prisma.channelKey.findUnique({
+      where: { channelId_userId: { channelId: channel.id, userId } },
+    }),
+  ]);
+  if (!myKey || !targetMember || targetKey) {
+    res.status(403).json({ error: "Re-wrap non consentito" });
+    return;
+  }
+  await prisma.channelKey.create({
+    data: { channelId: channel.id, userId, wrappedById: req.auth!.sub, wrappedKey },
   });
   res.status(201).json({ ok: true });
 });

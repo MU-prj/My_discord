@@ -4,6 +4,7 @@ import { api, setTokens } from "../api";
 import { useStore } from "../store";
 import { getSocket, disconnectSocket } from "../socket";
 import { getVoice } from "../voice";
+import { t, useLang, LANGS, type Lang } from "../i18n";
 import type { Channel, User } from "../types";
 import type { ModalController } from "./Modals";
 
@@ -11,14 +12,15 @@ import type { ModalController } from "./Modals";
 export function Sidebar({ modals }: { modals: ModalController }) {
   const store = useStore();
   const g = store.activeGuild;
+  useLang((s) => s.lang);
 
   return (
     <aside className="flex w-60 flex-col border-r border-space-700/50 bg-space-900/70">
       <header className="flex h-12 items-center justify-between border-b border-space-700/50 px-4">
-        <h2 className="truncate font-bold text-white">{g ? g.name : "Messaggi diretti"}</h2>
+        <h2 className="truncate font-bold text-white">{g ? g.name : t("dmTitle")}</h2>
         {g && (
           <button
-            title="Crea invito"
+            title={t("createInvite")}
             onClick={() => modals.open("invite")}
             className="text-gray-400 transition hover:text-comet-400"
           >
@@ -50,14 +52,22 @@ function GuildChannels({ modals }: { modals: ModalController }) {
       const peers = await mesh.join(channel.id);
       if (peers !== null) store.setVoice(channel.id, useStore.getState().voiceRooms[channel.id] ?? []);
     } catch (e) {
-      alert("Microfono non disponibile: " + (e as Error).message);
+      alert(t("micUnavailable") + (e as Error).message);
     }
+  }
+
+  async function deleteChannel(c: Channel) {
+    if (!confirm(t("deleteChannelConfirm", { name: c.name ?? "" }))) return;
+    await api.delete(`/guilds/${g.id}/channels/${c.id}`);
+    const { data } = await api.get(`/guilds/${g.id}`);
+    store.setActiveGuild(data.guild);
+    if (store.activeChannel?.id === c.id) store.setActiveChannel(null);
   }
 
   return (
     <>
       <SectionTitle
-        label="Canali testuali"
+        label={t("textChannels")}
         onAdd={canManage ? () => modals.open("createChannel") : undefined}
       />
       {text.map((c) => (
@@ -66,10 +76,12 @@ function GuildChannels({ modals }: { modals: ModalController }) {
           icon="#"
           name={c.name ?? ""}
           active={store.activeChannel?.id === c.id}
+          unread={store.unread[c.id]}
           onClick={() => store.setActiveChannel(c)}
+          onDelete={canManage ? () => void deleteChannel(c) : undefined}
         />
       ))}
-      <SectionTitle label="Canali vocali" />
+      <SectionTitle label={t("voiceChannels")} />
       {voice.map((c) => {
         const inRoom = store.voiceRooms[c.id] ?? [];
         return (
@@ -79,11 +91,12 @@ function GuildChannels({ modals }: { modals: ModalController }) {
               name={c.name ?? ""}
               active={store.voiceChannelId === c.id}
               onClick={() => void joinVoice(c)}
+              onDelete={canManage ? () => void deleteChannel(c) : undefined}
             />
             {inRoom.map((p) => (
               <div key={p.socketId} className="ml-8 flex items-center gap-1.5 py-0.5 text-xs text-gray-400">
                 <span className="h-1.5 w-1.5 rounded-full bg-green-400" />
-                {p.username} {p.screen && <span title="Sta condividendo lo schermo">🖥️</span>}
+                {p.username} {p.screen && <span title={t("sharingScreen")}>🖥️</span>}
               </div>
             ))}
           </div>
@@ -124,7 +137,7 @@ function DmList({ modals }: { modals: ModalController }) {
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Cerca utenti…"
+        placeholder={t("searchUsers")}
         className="mb-2 w-full rounded-md border border-space-600 bg-space-800 px-2 py-1.5 text-sm outline-none focus:border-nebula-400"
       />
       {results.map((u) => (
@@ -134,13 +147,15 @@ function DmList({ modals }: { modals: ModalController }) {
           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-gray-300 hover:bg-space-700"
         >
           <Avatar user={u} size={7} /> {u.username}
-          <span className="ml-auto text-xs text-comet-400">Apri DM</span>
+          <span className="ml-auto text-xs text-comet-400">{t("openDm")}</span>
         </button>
       ))}
-      <SectionTitle label="Conversazioni" onAdd={() => modals.open("createGroup")} />
+      <SectionTitle label={t("conversations")} onAdd={() => modals.open("createGroup")} />
       {store.dms.map((c) => {
         const others = (c.members ?? []).filter((m) => m.id !== store.me?.id);
-        const label = c.type === "GROUP_DM" ? (c.name ?? "Gruppo") : (others[0]?.username ?? "?");
+        const label =
+          c.type === "GROUP_DM" ? (c.name ?? t("emptyGroupHint")) : (others[0]?.username ?? "?");
+        const unreadCount = store.unread[c.id] ?? 0;
         const online = others.some((o) => store.onlineUserIds.has(o.id));
         return (
           <button
@@ -159,10 +174,19 @@ function DmList({ modals }: { modals: ModalController }) {
               )}
             </span>
             <span className="truncate">{label}</span>
+            {unreadCount > 0 && <UnreadBadge n={unreadCount} />}
           </button>
         );
       })}
     </>
+  );
+}
+
+export function UnreadBadge({ n }: { n: number }) {
+  return (
+    <span className="ml-auto min-w-5 rounded-full bg-red-500 px-1.5 py-0.5 text-center text-[10px] font-bold leading-none text-white">
+      {n > 99 ? "99+" : n}
+    </span>
   );
 }
 
@@ -201,23 +225,42 @@ function SectionTitle({ label, onAdd }: { label: string; onAdd?: () => void }) {
   );
 }
 
-function ChannelRow(props: { icon: string; name: string; active: boolean; onClick: () => void }) {
+function ChannelRow(props: {
+  icon: string;
+  name: string;
+  active: boolean;
+  unread?: number;
+  onClick: () => void;
+  onDelete?: () => void;
+}) {
   return (
-    <button
-      onClick={props.onClick}
-      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition ${
+    <div
+      className={`group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition ${
         props.active ? "bg-space-700 text-white" : "text-gray-400 hover:bg-space-800 hover:text-gray-200"
       }`}
     >
-      <span className="w-4 text-center text-gray-500">{props.icon}</span>
-      <span className="truncate">{props.name}</span>
-    </button>
+      <button onClick={props.onClick} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+        <span className="w-4 text-center text-gray-500">{props.icon}</span>
+        <span className="truncate">{props.name}</span>
+      </button>
+      {(props.unread ?? 0) > 0 && <UnreadBadge n={props.unread!} />}
+      {props.onDelete && (
+        <button
+          onClick={props.onDelete}
+          title={t("deleteTooltip")}
+          className="hidden text-xs text-gray-500 hover:text-red-400 group-hover:block"
+        >
+          🗑
+        </button>
+      )}
+    </div>
   );
 }
 
 function UserFooter({ modals }: { modals: ModalController }) {
   const { me } = useStore();
   const navigate = useNavigate();
+  const { lang, setLang } = useLang();
 
   async function logout() {
     const refresh = localStorage.getItem("nebula:refresh");
@@ -241,19 +284,32 @@ function UserFooter({ modals }: { modals: ModalController }) {
         <Avatar user={me} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-white">{me.username}</p>
-          <p className="text-xs text-gray-500">Piano {me.plan ?? "FREE"}</p>
+          <p className="text-xs text-gray-500">
+            {t("plan")} {me.plan ?? "FREE"}
+          </p>
         </div>
         <button
           onClick={() => modals.open("identity")}
-          title="Chiavi del dispositivo (backup E2EE multi-device)"
+          title={t("deviceKeys")}
           className="text-gray-400 hover:text-star-300"
         >
           🔑
         </button>
-        <button onClick={() => void logout()} title="Esci" className="text-gray-400 hover:text-red-400">
+        <button onClick={() => void logout()} title={t("logout")} className="text-gray-400 hover:text-red-400">
           ⏻
         </button>
       </div>
+      <select
+        value={lang}
+        onChange={(e) => setLang(e.target.value as Lang)}
+        className="mt-2 w-full rounded-md border border-space-600 bg-space-800 px-1 py-1 text-xs text-gray-300 outline-none"
+      >
+        {LANGS.map((l) => (
+          <option key={l.code} value={l.code}>
+            {l.label}
+          </option>
+        ))}
+      </select>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-space-700">
         <div
           className="h-full rounded-full bg-gradient-to-r from-nebula-500 to-comet-400"
@@ -261,7 +317,7 @@ function UserFooter({ modals }: { modals: ModalController }) {
         />
       </div>
       <p className="mt-1 text-[10px] text-gray-500">
-        Cloud: {formatBytes(used)} / {formatBytes(quota)}
+        {t("cloud")}: {formatBytes(used)} / {formatBytes(quota)}
       </p>
     </footer>
   );

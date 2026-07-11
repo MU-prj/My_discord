@@ -107,6 +107,119 @@ guildsRouter.post("/:guildId/channels", async (req, res) => {
   res.status(201).json({ channel });
 });
 
+// ---- Moderazione ----
+
+/** true se `actor` può moderare `target` (owner su tutti, admin solo sui member). */
+function canModerate(actor: { role: string }, target: { role: string }): boolean {
+  if (target.role === "OWNER") return false;
+  if (actor.role === "OWNER") return true;
+  return actor.role === "ADMIN" && target.role === "MEMBER";
+}
+
+// Espelle un membro (kick)
+guildsRouter.delete("/:guildId/members/:userId", async (req, res) => {
+  const actor = await requireMembership(req.params.guildId, req.auth!.sub);
+  const target = await requireMembership(req.params.guildId, req.params.userId);
+  if (!actor || !target || !canModerate(actor, target)) {
+    res.status(403).json({ error: "Permessi insufficienti" });
+    return;
+  }
+  await prisma.guildMember.delete({ where: { id: target.id } });
+  res.json({ ok: true });
+});
+
+// Bandisce un utente (e lo rimuove se è membro)
+guildsRouter.post("/:guildId/bans/:userId", async (req, res) => {
+  const actor = await requireMembership(req.params.guildId, req.auth!.sub);
+  const target = await requireMembership(req.params.guildId, req.params.userId);
+  if (!actor || (target && !canModerate(actor, target)) || (!target && actor.role === "MEMBER")) {
+    res.status(403).json({ error: "Permessi insufficienti" });
+    return;
+  }
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.slice(0, 300) : null;
+  await prisma.$transaction([
+    prisma.guildBan.upsert({
+      where: { guildId_userId: { guildId: req.params.guildId, userId: req.params.userId } },
+      update: { reason },
+      create: { guildId: req.params.guildId, userId: req.params.userId, reason },
+    }),
+    ...(target ? [prisma.guildMember.delete({ where: { id: target.id } })] : []),
+  ]);
+  res.json({ ok: true });
+});
+
+guildsRouter.delete("/:guildId/bans/:userId", async (req, res) => {
+  const actor = await requireMembership(req.params.guildId, req.auth!.sub);
+  if (!actor || actor.role === "MEMBER") {
+    res.status(403).json({ error: "Permessi insufficienti" });
+    return;
+  }
+  await prisma.guildBan.deleteMany({
+    where: { guildId: req.params.guildId, userId: req.params.userId },
+  });
+  res.json({ ok: true });
+});
+
+guildsRouter.get("/:guildId/bans", async (req, res) => {
+  const actor = await requireMembership(req.params.guildId, req.auth!.sub);
+  if (!actor || actor.role === "MEMBER") {
+    res.status(403).json({ error: "Permessi insufficienti" });
+    return;
+  }
+  const bans = await prisma.guildBan.findMany({
+    where: { guildId: req.params.guildId },
+    include: { user: { select: SAFE_USER } },
+  });
+  res.json({ bans });
+});
+
+// Trasferimento di proprietà (solo owner → membro esistente)
+guildsRouter.post("/:guildId/transfer", async (req, res) => {
+  const guild = await prisma.guild.findUnique({ where: { id: req.params.guildId } });
+  if (!guild || guild.ownerId !== req.auth!.sub) {
+    res.status(403).json({ error: "Solo il proprietario può trasferire il server" });
+    return;
+  }
+  const newOwnerId = String(req.body?.userId ?? "");
+  const target = await requireMembership(guild.id, newOwnerId);
+  if (!target) {
+    res.status(400).json({ error: "Il nuovo proprietario deve essere un membro" });
+    return;
+  }
+  await prisma.$transaction([
+    prisma.guild.update({ where: { id: guild.id }, data: { ownerId: newOwnerId } }),
+    prisma.guildMember.update({ where: { id: target.id }, data: { role: "OWNER" } }),
+    prisma.guildMember.update({
+      where: { guildId_userId: { guildId: guild.id, userId: req.auth!.sub } },
+      data: { role: "ADMIN" },
+    }),
+  ]);
+  res.json({ ok: true });
+});
+
+// Elimina un canale del server
+guildsRouter.delete("/:guildId/channels/:channelId", async (req, res) => {
+  const actor = await requireMembership(req.params.guildId, req.auth!.sub);
+  if (!actor || actor.role === "MEMBER") {
+    res.status(403).json({ error: "Permessi insufficienti" });
+    return;
+  }
+  const channel = await prisma.channel.findUnique({ where: { id: req.params.channelId } });
+  if (!channel || channel.guildId !== req.params.guildId) {
+    res.status(404).json({ error: "Canale non trovato" });
+    return;
+  }
+  const count = await prisma.channel.count({
+    where: { guildId: req.params.guildId, type: "TEXT" },
+  });
+  if (channel.type === "TEXT" && count <= 1) {
+    res.status(400).json({ error: "Il server deve avere almeno un canale testuale" });
+    return;
+  }
+  await prisma.channel.delete({ where: { id: channel.id } });
+  res.json({ ok: true });
+});
+
 // ---- Inviti ----
 
 guildsRouter.post("/:guildId/invites", async (req, res) => {
@@ -137,6 +250,13 @@ guildsRouter.post("/join/:code", async (req, res) => {
     (invite.maxUses !== null && invite.uses >= invite.maxUses)
   ) {
     res.status(404).json({ error: "Invito non valido o scaduto" });
+    return;
+  }
+  const banned = await prisma.guildBan.findUnique({
+    where: { guildId_userId: { guildId: invite.guildId, userId: req.auth!.sub } },
+  });
+  if (banned) {
+    res.status(403).json({ error: "Sei stato bandito da questo server" });
     return;
   }
   const existing = await requireMembership(invite.guildId, req.auth!.sub);

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
 import { getVoice } from "../voice";
+import { t, useLang } from "../i18n";
 
 /**
  * Pannello vocale attivo: partecipanti, mute, condivisione schermo,
@@ -9,6 +10,7 @@ import { getVoice } from "../voice";
 export function VoicePanel() {
   const store = useStore();
   const [muted, setMuted] = useState(false);
+  useLang((s) => s.lang);
   const [streams, setStreams] = useState<Map<string, { audio?: MediaStream; screen?: MediaStream }>>(
     new Map()
   );
@@ -59,17 +61,18 @@ export function VoicePanel() {
   }
 
   const screens = Array.from(streams.entries()).filter(([, s]) => s.screen);
-  const peerName = (socketId: string) =>
-    socketId === "self"
-      ? "Tu"
-      : store.voicePeers.find((p) => p.socketId === socketId)?.username ?? "…";
+  // La mesh identifica i peer per socketId, l'SFU per userId: cerca su entrambi
+  const peerName = (id: string) =>
+    id === "self"
+      ? t("you")
+      : store.voicePeers.find((p) => p.socketId === id || p.userId === id)?.username ?? "…";
 
   return (
     <section className="border-b border-space-700/50 bg-space-900/80 p-3">
       <div className="flex items-center gap-3">
         <span className="flex items-center gap-1.5 text-sm font-semibold text-green-400">
           <span className="h-2 w-2 animate-pulse rounded-full bg-green-400" />
-          Voce connessa
+          {t("voiceConnected")}
         </span>
         <div className="flex -space-x-1">
           {store.voicePeers.map((p) => (
@@ -83,17 +86,17 @@ export function VoicePanel() {
           ))}
         </div>
         <div className="ml-auto flex gap-2">
-          <VoiceButton onClick={toggleMute} active={muted} title={muted ? "Riattiva microfono" : "Silenzia"}>
+          <VoiceButton onClick={toggleMute} active={muted} title={muted ? t("micUnmute") : t("micMute")}>
             {muted ? "🔇" : "🎙️"}
           </VoiceButton>
           <VoiceButton
             onClick={() => void toggleScreen()}
             active={store.screenSharing}
-            title={store.screenSharing ? "Interrompi condivisione" : "Condividi schermo"}
+            title={store.screenSharing ? t("stopShare") : t("shareScreen")}
           >
             🖥️
           </VoiceButton>
-          <VoiceButton onClick={leave} danger title="Disconnetti">
+          <VoiceButton onClick={leave} danger title={t("disconnect")}>
             📞
           </VoiceButton>
         </div>
@@ -105,7 +108,7 @@ export function VoicePanel() {
             <figure key={socketId} className="overflow-hidden rounded-lg border border-space-600">
               <VideoView stream={s.screen!} />
               <figcaption className="bg-space-950/80 px-2 py-1 text-xs text-gray-300">
-                🖥️ Schermo di {peerName(socketId)}
+                {t("screenOf", { name: peerName(socketId) })}
               </figcaption>
             </figure>
           ))}

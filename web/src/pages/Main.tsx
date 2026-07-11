@@ -6,6 +6,7 @@ import { initVoice, getVoice } from "../voice";
 import { useStore } from "../store";
 import type { Message, VoicePeer } from "../types";
 import { ensureIdentity } from "../e2ee";
+import { t, useLang } from "../i18n";
 import { GuildRail } from "../components/GuildRail";
 import { Sidebar } from "../components/Sidebar";
 import { Chat } from "../components/Chat";
@@ -18,6 +19,13 @@ export function MainApp() {
   const [loading, setLoading] = useState(true);
   const store = useStore();
   const modals = useModals();
+  useLang((s) => s.lang); // ri-renderizza al cambio lingua
+
+  // Badge nel titolo della tab: totale dei messaggi non letti
+  const totalUnread = Object.values(store.unread).reduce((a, b) => a + b, 0);
+  useEffect(() => {
+    document.title = totalUnread > 0 ? `(${totalUnread}) Nebula` : "Nebula";
+  }, [totalUnread]);
 
   useEffect(() => {
     let cancelled = false;
@@ -27,32 +35,57 @@ export function MainApp() {
         return;
       }
       try {
-        const [{ data: meData }, { data: guildData }, { data: dmData }] = await Promise.all([
-          api.get("/auth/me"),
-          api.get("/guilds"),
-          api.get("/channels/dms"),
-        ]);
+        const [{ data: meData }, { data: guildData }, { data: dmData }, { data: unreadData }] =
+          await Promise.all([
+            api.get("/auth/me"),
+            api.get("/guilds"),
+            api.get("/channels/dms"),
+            api.get("/channels/unreads"),
+          ]);
         if (cancelled) return;
         store.setMe(meData.user);
         store.setGuilds(guildData.guilds);
         store.setDms(dmData.channels);
+        store.setUnreads(unreadData.unreads ?? {}, unreadData.guildByChannel ?? {});
 
         // Identità E2EE del dispositivo: genera/carica le chiavi e pubblica la pubblica.
         ensureIdentity(meData.user.id).catch((e) =>
           console.warn("E2EE non inizializzata:", e)
         );
 
+        // Notifiche desktop (facoltative): chiediamo il permesso una sola volta.
+        if ("Notification" in window && Notification.permission === "default") {
+          void Notification.requestPermission();
+        }
+
         const socket = connectSocket();
-        const mesh = initVoice(socket);
+        const voice = await initVoice(socket);
 
         socket.on("ready", ({ onlineUserIds, iceServers }) => {
           useStore.getState().setOnline(onlineUserIds);
-          mesh.setIceServers(iceServers);
+          voice.setIceServers?.(iceServers);
         });
         socket.on("presence:update", ({ userId, online }) =>
           useStore.getState().setPresence(userId, online)
         );
-        socket.on("message:new", (msg: Message) => useStore.getState().addMessage(msg));
+        socket.on("message:new", (msg: Message) => {
+          const st = useStore.getState();
+          st.addMessage(msg);
+          const isMine = msg.author.id === st.me?.id;
+          const isActive = st.activeChannel?.id === msg.channelId && !document.hidden;
+          if (!isMine && !isActive) {
+            st.bumpUnread(msg.channelId);
+            if (
+              "Notification" in window &&
+              Notification.permission === "granted" &&
+              document.hidden
+            ) {
+              new Notification(t("newMessageFrom", { name: msg.author.username }), {
+                body: msg.encrypted ? "🔒" : msg.content.slice(0, 120),
+              });
+            }
+          }
+        });
         socket.on("message:updated", (msg: Message) => useStore.getState().updateMessage(msg));
         socket.on("message:deleted", ({ id, channelId }) =>
           useStore.getState().removeMessage(channelId, id)
@@ -88,7 +121,7 @@ export function MainApp() {
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center text-gray-400">
-        <span className="animate-pulse text-2xl">🪐 Allineamento orbitale…</span>
+        <span className="animate-pulse text-2xl">🪐 {t("loading")}</span>
       </div>
     );
   }

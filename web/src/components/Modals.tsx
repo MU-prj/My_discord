@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useStore } from "../store";
 import { setupGroupEncryption, exportIdentity, importIdentity } from "../e2ee";
+import { t, useLang } from "../i18n";
 import type { PlanInfo, User } from "../types";
 import { formatBytes } from "./Sidebar";
 
@@ -27,6 +28,7 @@ export function useModals(): ModalController {
 }
 
 export function Modals({ controller }: { controller: ModalController }) {
+  useLang((s) => s.lang);
   if (!controller.kind) return null;
   return (
     <div
@@ -72,17 +74,17 @@ function CreateGuild({ close }: { close: () => void }) {
 
   return (
     <>
-      <Title>🌟 Crea la tua stazione spaziale</Title>
+      <Title>{t("createGuildTitle")}</Title>
       <input
         autoFocus
         value={name}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && void create()}
-        placeholder="Nome del server"
+        placeholder={t("guildName")}
         className={inputCls}
       />
       <button onClick={() => void create()} className={`mt-4 ${primaryBtn}`}>
-        Crea server
+        {t("createGuildBtn")}
       </button>
     </>
   );
@@ -100,24 +102,24 @@ function JoinInvite({ close }: { close: () => void }) {
       store.setGuilds(data.guilds);
       close();
     } catch (e: any) {
-      setError(e.response?.data?.error ?? "Invito non valido");
+      setError(e.response?.data?.error ?? t("invalidInvite"));
     }
   }
 
   return (
     <>
-      <Title>🔗 Unisciti a un server</Title>
+      <Title>{t("joinTitle")}</Title>
       <input
         autoFocus
         value={code}
         onChange={(e) => setCode(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && void join()}
-        placeholder="Codice invito"
+        placeholder={t("inviteCode")}
         className={inputCls}
       />
       {error && <p className="mt-2 text-sm text-red-400">{error}</p>}
       <button onClick={() => void join()} className={`mt-4 ${primaryBtn}`}>
-        Entra
+        {t("enter")}
       </button>
     </>
   );
@@ -139,17 +141,17 @@ function CreateChannel({ close }: { close: () => void }) {
 
   return (
     <>
-      <Title>➕ Nuovo canale</Title>
+      <Title>{t("newChannelTitle")}</Title>
       <div className="mb-3 flex gap-2">
-        {(["TEXT", "VOICE"] as const).map((t) => (
+        {(["TEXT", "VOICE"] as const).map((ct) => (
           <button
-            key={t}
-            onClick={() => setType(t)}
+            key={ct}
+            onClick={() => setType(ct)}
             className={`flex-1 rounded-lg border py-2 text-sm ${
-              type === t ? "border-nebula-400 bg-nebula-500/20 text-white" : "border-space-600 text-gray-400"
+              type === ct ? "border-nebula-400 bg-nebula-500/20 text-white" : "border-space-600 text-gray-400"
             }`}
           >
-            {t === "TEXT" ? "# Testuale" : "🔊 Vocale"}
+            {ct === "TEXT" ? t("textType") : t("voiceType")}
           </button>
         ))}
       </div>
@@ -158,11 +160,11 @@ function CreateChannel({ close }: { close: () => void }) {
         value={name}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && void create()}
-        placeholder="nome-canale"
+        placeholder={t("channelName")}
         className={inputCls}
       />
       <button onClick={() => void create()} className={`mt-4 ${primaryBtn}`}>
-        Crea canale
+        {t("createChannelBtn")}
       </button>
     </>
   );
@@ -179,17 +181,15 @@ function InviteCode() {
 
   return (
     <>
-      <Title>🛸 Invita nella tua galassia</Title>
-      <p className="mb-3 text-sm text-gray-400">
-        Condividi questo codice: è valido per 7 giorni.
-      </p>
+      <Title>{t("inviteTitle")}</Title>
+      <p className="mb-3 text-sm text-gray-400">{t("inviteDesc")}</p>
       <div className="flex items-center gap-2 rounded-lg border border-space-600 bg-space-800 px-3 py-2 font-mono text-comet-400">
         <span className="flex-1 truncate">{code ?? "…"}</span>
         <button
           onClick={() => code && navigator.clipboard.writeText(code)}
           className="text-sm text-gray-400 hover:text-white"
         >
-          Copia
+          {t("copy")}
         </button>
       </div>
     </>
@@ -210,13 +210,13 @@ function Plans() {
       const { data } = await api.post("/billing/checkout", { plan });
       window.location.href = data.url;
     } catch (e: any) {
-      setError(e.response?.data?.error ?? "Checkout non disponibile");
+      setError(e.response?.data?.error ?? t("checkoutUnavailable"));
     }
   }
 
   return (
     <>
-      <Title>✨ Piani cloud Nebula</Title>
+      <Title>{t("plansTitle")}</Title>
       <div className="space-y-3">
         {plans.map((p) => {
           const current = me?.plan === p.key;
@@ -232,18 +232,18 @@ function Plans() {
                   {p.key === "FREE" ? "🌑" : p.key === "PLUS" ? "🌕" : "☀️"} {p.name}
                 </h4>
                 <span className="text-lg font-bold text-comet-400">
-                  {p.priceEur === 0 ? "Gratis" : `€${p.priceEur}/mese`}
+                  {p.priceEur === 0 ? t("freePrice") : `€${p.priceEur}${t("perMonth")}`}
                 </span>
               </div>
               <p className="mt-1 text-sm text-gray-400">
-                {formatBytes(Number(p.quotaBytes))} di spazio cloud per i tuoi contenuti
+                {t("cloudSpaceDesc", { size: formatBytes(Number(p.quotaBytes)) })}
               </p>
               {!current && p.key !== "FREE" && (
                 <button onClick={() => void subscribe(p.key)} className={`mt-3 ${primaryBtn}`}>
-                  Passa a {p.name}
+                  {t("upgradeTo", { name: p.name })}
                 </button>
               )}
-              {current && <p className="mt-2 text-xs font-semibold text-nebula-400">Piano attuale</p>}
+              {current && <p className="mt-2 text-xs font-semibold text-nebula-400">{t("currentPlan")}</p>}
             </div>
           );
         })}
@@ -267,9 +267,9 @@ function IdentityBackup() {
       const backup = await exportIdentity(passphrase);
       setPayload(backup);
       await navigator.clipboard.writeText(backup).catch(() => {});
-      setMessage("Backup generato (e copiato negli appunti). Conservalo in un posto sicuro.");
+      setMessage(t("backupDone"));
     } catch (e: any) {
-      setError(e.message ?? "Esportazione fallita");
+      setError(e.message ?? t("exportFailed"));
     }
   }
 
@@ -277,35 +277,32 @@ function IdentityBackup() {
     setError(null);
     try {
       await importIdentity(payload, passphrase);
-      setMessage("Identità importata! Ricarico l'app…");
+      setMessage(t("identityImported"));
       setTimeout(() => window.location.reload(), 800);
     } catch {
-      setError("Backup o passphrase non validi");
+      setError(t("invalidBackup"));
     }
   }
 
   return (
     <>
-      <Title>🔑 Chiavi del dispositivo (E2EE)</Title>
-      <p className="mb-3 text-sm text-gray-400">
-        I messaggi cifrati si aprono solo con la tua chiave privata. Esportala (protetta da
-        passphrase) e importala su un altro dispositivo per leggere ovunque le tue conversazioni.
-      </p>
+      <Title>{t("identityTitle")}</Title>
+      <p className="mb-3 text-sm text-gray-400">{t("identityDesc")}</p>
       <div className="mb-4 flex rounded-lg bg-space-800 p-1 text-sm">
-        {(["export", "import"] as const).map((t) => (
+        {(["export", "import"] as const).map((tb) => (
           <button
-            key={t}
+            key={tb}
             onClick={() => {
-              setTab(t);
+              setTab(tb);
               setMessage(null);
               setError(null);
               setPayload("");
             }}
             className={`flex-1 rounded-md py-2 transition ${
-              tab === t ? "bg-nebula-500 font-semibold text-white" : "text-gray-400 hover:text-white"
+              tab === tb ? "bg-nebula-500 font-semibold text-white" : "text-gray-400 hover:text-white"
             }`}
           >
-            {t === "export" ? "Esporta" : "Importa"}
+            {tb === "export" ? t("exportTab") : t("importTab")}
           </button>
         ))}
       </div>
@@ -313,14 +310,14 @@ function IdentityBackup() {
         type="password"
         value={passphrase}
         onChange={(e) => setPassphrase(e.target.value)}
-        placeholder="Passphrase (minimo 8 caratteri)"
+        placeholder={t("passphrasePlaceholder")}
         className={inputCls}
       />
       {tab === "import" && (
         <textarea
           value={payload}
           onChange={(e) => setPayload(e.target.value)}
-          placeholder="Incolla qui il backup (nebula-id-v1:…)"
+          placeholder={t("pasteBackup")}
           rows={4}
           className={`mt-2 ${inputCls} resize-none font-mono text-xs`}
         />
@@ -340,7 +337,7 @@ function IdentityBackup() {
         disabled={passphrase.length < 8 || (tab === "import" && !payload.trim())}
         className={`mt-4 ${primaryBtn}`}
       >
-        {tab === "export" ? "Genera backup cifrato" : "Importa identità"}
+        {tab === "export" ? t("genBackup") : t("importIdentityBtn")}
       </button>
     </>
   );
@@ -379,17 +376,17 @@ function CreateGroup({ close }: { close: () => void }) {
 
   return (
     <>
-      <Title>👥 Nuovo gruppo</Title>
+      <Title>{t("groupTitle")}</Title>
       <input
         value={name}
         onChange={(e) => setName(e.target.value)}
-        placeholder="Nome del gruppo"
+        placeholder={t("groupName")}
         className={inputCls}
       />
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Aggiungi persone…"
+        placeholder={t("addPeople")}
         className={`mt-2 ${inputCls}`}
       />
       <div className="mt-2 flex flex-wrap gap-1">
@@ -412,7 +409,7 @@ function CreateGroup({ close }: { close: () => void }) {
           </button>
         ))}
       <button onClick={() => void create()} className={`mt-4 ${primaryBtn}`}>
-        Crea gruppo
+        {t("createGroupBtn")}
       </button>
     </>
   );

@@ -30,6 +30,8 @@ let identity: IdentityKeys | null = null;
 let meId: string | null = null;
 const keyCache = new Map<string, Promise<CryptoKey>>(); // userId → chiave conversazione
 const groupKeyCache = new Map<string, Promise<CryptoKey | null>>(); // channelId → chiave gruppo
+// Byte grezzi della chiave di gruppo, tenuti in memoria per il re-wrap verso nuovi membri
+const groupRawCache = new Map<string, ArrayBuffer>();
 
 function storageKey(meId: string): string {
   return `nebula:e2ee:${meId}`;
@@ -151,9 +153,32 @@ export async function setupGroupEncryption(channelId: string, members: User[]): 
   try {
     await api.post(`/channels/${channelId}/keys`, { keys });
     groupKeyCache.delete(channelId);
+    groupRawCache.set(channelId, raw);
     return true;
   } catch {
     return false; // chiavi già depositate o errore: il gruppo resta in chiaro
+  }
+}
+
+/**
+ * Re-wrap della chiave di gruppo per un membro appena aggiunto: chi è già
+ * dentro cifra la chiave di canale per il nuovo arrivato e la deposita.
+ */
+export async function rewrapGroupKeyFor(channelId: string, newMember: User): Promise<boolean> {
+  if (!newMember.publicKey) return false;
+  // Assicura che la chiave (e i suoi byte grezzi) siano in cache
+  await groupCipherFor(channelId);
+  const raw = groupRawCache.get(channelId);
+  if (!raw) return false;
+  try {
+    const k = await pairwiseKey(newMember.id, newMember.publicKey);
+    await api.post(`/channels/${channelId}/keys/append`, {
+      userId: newMember.id,
+      wrappedKey: toBase64(await encryptBytes(k, raw)),
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -168,6 +193,7 @@ export function groupCipherFor(channelId: string): Promise<ChatCipher | null> {
       try {
         const k = await pairwiseKey(data.key.wrappedBy.id, data.key.wrappedBy.publicKey);
         const raw = await decryptBytes(k, fromBase64(data.key.wrappedKey));
+        groupRawCache.set(channelId, raw); // per il re-wrap verso nuovi membri
         return importGroupKey(raw);
       } catch {
         return null; // identità diversa da quella con cui è stata impacchettata

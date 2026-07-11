@@ -59,6 +59,8 @@ model User {
   refreshTokens  RefreshToken[]
   channelKeys    ChannelKey[]    @relation("ChannelKeyUser")
   wrappedKeys    ChannelKey[]    @relation("ChannelKeyWrapper")
+  bans           GuildBan[]
+  readStates     ReadState[]
 }
 
 model RefreshToken {
@@ -98,6 +100,34 @@ model Guild {
   members  GuildMember[]
   channels Channel[]
   invites  Invite[]
+  bansList GuildBan[]
+}
+
+model GuildBan {
+  id        String   @id @default(cuid())
+  guildId   String
+  userId    String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, userId])
+}
+
+// Ultimo istante in cui l'utente ha letto un canale (per i badge non letti)
+model ReadState {
+  id         String   @id @default(cuid())
+  userId     String
+  channelId  String
+  lastReadAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, channelId])
+  @@index([channelId])
 }
 
 model GuildMember {
@@ -139,9 +169,10 @@ model Channel {
   createdAt DateTime    @default(now())
 
   guild    Guild?          @relation(fields: [guildId], references: [id], onDelete: Cascade)
-  members  ChannelMember[]
-  messages Message[]
-  keys     ChannelKey[]
+  members    ChannelMember[]
+  messages   Message[]
+  keys       ChannelKey[]
+  readStates ReadState[]
 
   @@index([guildId])
 }

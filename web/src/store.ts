@@ -15,6 +15,8 @@ interface NebulaState {
   voicePeers: VoicePeer[];
   voiceRooms: Record<string, VoicePeer[]>; // channelId → chi è in vocale
   screenSharing: boolean;
+  unread: Record<string, number>; // channelId → messaggi non letti
+  guildByChannel: Record<string, string>; // channelId → guildId (per i badge sulla rail)
 
   setMe(me: User | null): void;
   setGuilds(guilds: Guild[]): void;
@@ -33,6 +35,9 @@ interface NebulaState {
   setVoicePeers(peers: VoicePeer[]): void;
   setVoiceRoom(channelId: string, peers: VoicePeer[]): void;
   setScreenSharing(on: boolean): void;
+  setUnreads(unread: Record<string, number>, guildByChannel: Record<string, string>): void;
+  bumpUnread(channelId: string): void;
+  clearUnread(channelId: string): void;
 }
 
 export const useStore = create<NebulaState>((set) => ({
@@ -48,6 +53,8 @@ export const useStore = create<NebulaState>((set) => ({
   voicePeers: [],
   voiceRooms: {},
   screenSharing: false,
+  unread: {},
+  guildByChannel: {},
 
   setMe: (me) => set({ me }),
   setGuilds: (guilds) => set({ guilds }),
@@ -103,4 +110,9 @@ export const useStore = create<NebulaState>((set) => ({
   setVoiceRoom: (channelId, peers) =>
     set((s) => ({ voiceRooms: { ...s.voiceRooms, [channelId]: peers } })),
   setScreenSharing: (screenSharing) => set({ screenSharing }),
+  setUnreads: (unread, guildByChannel) => set({ unread, guildByChannel }),
+  bumpUnread: (channelId) =>
+    set((s) => ({ unread: { ...s.unread, [channelId]: (s.unread[channelId] ?? 0) + 1 } })),
+  clearUnread: (channelId) =>
+    set((s) => ({ unread: { ...s.unread, [channelId]: 0 } })),
 }));

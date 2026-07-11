@@ -25,7 +25,11 @@ Tutto gira su infrastruttura **tua**: nessuna scansione dei contenuti, nessun
 | 🎙️ **Canali vocali** | Audio in tempo reale con mute e indicatore di chi condivide |
 | 🖼️ **Media** | Immagini, video, audio e file: anteprima in chat, storage S3/MinIO |
 | ☁️ **Cloud personale** | Quota per utente in base al piano, barra di utilizzo in app |
-| 💳 **Abbonamenti** | Stripe Checkout: Cadetto (gratis, 1 GB) · Astronauta (€4,99, 50 GB) · Comandante (€9,99, 250 GB) |
+| 💳 **Abbonamenti** | Stripe Checkout: Cadetto (gratis, 1 GB) · Astronauta (€2,99, 50 GB) · Comandante (€6,99, 250 GB) — prezzi calcolati sui costi reali, vedi [docs/PIANI.md](docs/PIANI.md) |
+| 🎛️ **SFU opzionale** | LiveKit self-hosted per stanze vocali oltre le 6-8 persone (senza, mesh P2P) |
+| 🛠️ **Moderazione** | Kick, ban, trasferimento di proprietà, eliminazione canali |
+| 🔔 **Non letti e notifiche** | Badge per canale/server, contatore nel titolo, notifiche desktop |
+| 🌍 **4 lingue** | Italiano, English, Français, Español |
 | 🔗 **Inviti** | Codici invito con scadenza per far entrare gli amici |
 | 🔐 **E2EE su DM e gruppi** | Testo **e allegati** cifrati end-to-end (ECDH P-256 + AES-256-GCM, chiave di gruppo impacchettata per membro): il server vede solo ciphertext |
 | 🛡️ **Verifica chiavi** | Safety number in stile Signal (60 cifre) per escludere man-in-the-middle |
