@@ -1,0 +1,378 @@
+// Nebula — schema dati principale.
+// PostgreSQL. Modelli: utenti, amicizie, server (Guild), canali (testo/voce/DM),
+// messaggi con allegati, inviti, abbonamenti cloud.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Plan {
+  FREE
+  PLUS
+  PRO
+}
+
+enum ChannelType {
+  TEXT
+  VOICE
+  DM
+  GROUP_DM
+}
+
+enum GuildRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum FriendStatus {
+  PENDING
+  ACCEPTED
+  BLOCKED
+}
+
+// --- Federazione tra istanze Nebula ---
+
+// Istanza remota conosciuta (scoperta via /.well-known/nebula), con la sua
+// chiave pubblica di firma Ed25519 usata per verificare le attività in arrivo.
+model FederatedInstance {
+  id           String   @id @default(cuid())
+  domain       String   @unique
+  publicKey    String // JWK pubblica Ed25519 (base64url del JSON)
+  softwareName String?
+  version      String?
+  discoveredAt DateTime @default(now())
+  lastSeenAt   DateTime @updatedAt
+
+  remoteUsers RemoteUser[]
+}
+
+// Utente su un'altra istanza, in cache localmente. L'handle è "username@domain".
+// e2eePublicKey / signalIdentityKey replicano il materiale PUBBLICO del remoto
+// così la cifratura end-to-end funziona anche tra istanze diverse.
+model RemoteUser {
+  id               String   @id @default(cuid())
+  handle           String   @unique // username@domain
+  username         String
+  domain           String
+  avatarUrl        String?
+  e2eePublicKey    String?
+  signalIdentityKey String?
+  instanceId       String
+  updatedAt        DateTime @updatedAt
+
+  instance FederatedInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@index([domain])
+}
+
+// Richieste di amicizia e messaggi federati in arrivo/uscita verso un handle remoto.
+enum FederatedState {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+model FederatedFriendship {
+  id          String         @id @default(cuid())
+  localUserId String
+  remoteHandle String
+  direction   String // "outgoing" | "incoming"
+  state       FederatedState @default(PENDING)
+  createdAt   DateTime       @default(now())
+
+  localUser User @relation("FederatedFriendships", fields: [localUserId], references: [id], onDelete: Cascade)
+
+  @@unique([localUserId, remoteHandle])
+  @@index([remoteHandle])
+}
+
+// Messaggio federato (ciphertext E2EE opaco) scambiato tra un utente locale
+// e un handle remoto. Il server non può leggerne il contenuto.
+model FederatedMessage {
+  id           String   @id @default(cuid())
+  localUserId  String
+  remoteHandle String
+  direction    String // "in" | "out"
+  content      String // ciphertext (sig1:.. / gsk1:.. / base64) o testo se non cifrato
+  encrypted    Boolean  @default(true)
+  remoteMsgId  String? // id assegnato dall'istanza mittente (dedup)
+  createdAt    DateTime @default(now())
+
+  localUser User @relation("FederatedMessages", fields: [localUserId], references: [id], onDelete: Cascade)
+
+  @@index([localUserId, remoteHandle, createdAt])
+  @@unique([remoteMsgId, localUserId])
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  username     String   @unique
+  passwordHash String
+  avatarUrl    String?
+  bio          String?
+  publicKey    String? // JWK pubblica ECDH per la cifratura end-to-end delle DM
+  plan         Plan     @default(FREE)
+  storageUsed  BigInt   @default(0) // byte usati nel cloud personale
+  createdAt    DateTime @default(now())
+
+  memberships    GuildMember[]
+  ownedGuilds    Guild[]         @relation("GuildOwner")
+  messages       Message[]
+  channelMembers ChannelMember[]
+  sentRequests   Friendship[]    @relation("FriendshipFrom")
+  gotRequests    Friendship[]    @relation("FriendshipTo")
+  invitesCreated Invite[]
+  subscription   Subscription?
+  refreshTokens  RefreshToken[]
+  channelKeys    ChannelKey[]    @relation("ChannelKeyUser")
+  wrappedKeys    ChannelKey[]    @relation("ChannelKeyWrapper")
+  bans           GuildBan[]
+  readStates     ReadState[]
+  signalIdentity SignalIdentity?
+  signalPreKeys  SignalPreKey[]
+  fedFriendships FederatedFriendship[] @relation("FederatedFriendships")
+  fedMessages    FederatedMessage[]    @relation("FederatedMessages")
+}
+
+// Protocollo Signal (forward secrecy sulle DM): il server fa solo da
+// distributore di pre-key bundle — non può derivare alcuna chiave di sessione.
+model SignalIdentity {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  registrationId    Int
+  identityKey       String // base64 della chiave pubblica di identità
+  signedPreKeyId    Int
+  signedPreKey      String // base64 chiave pubblica
+  signedPreKeySig   String // base64 firma
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Pre-key monouso: consegnata (e cancellata) alla prima richiesta di sessione.
+model SignalPreKey {
+  id     String @id @default(cuid())
+  userId String
+  keyId  Int
+  pubKey String // base64
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, keyId])
+}
+
+// Mailbox per la forward secrecy dei gruppi: la sender key di un membro,
+// cifrata via sessione Signal pairwise per ciascun destinatario. Consegna
+// one-shot: la riga viene cancellata quando il destinatario la ritira.
+model SenderKeyDelivery {
+  id        String   @id @default(cuid())
+  channelId String
+  fromId    String
+  toId      String
+  payload   String // ciphertext Signal (sig1:...)
+  createdAt DateTime @default(now())
+
+  @@unique([channelId, fromId, toId])
+  @@index([toId, channelId])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Friendship {
+  id        String       @id @default(cuid())
+  fromId    String
+  toId      String
+  status    FriendStatus @default(PENDING)
+  createdAt DateTime     @default(now())
+
+  from User @relation("FriendshipFrom", fields: [fromId], references: [id], onDelete: Cascade)
+  to   User @relation("FriendshipTo", fields: [toId], references: [id], onDelete: Cascade)
+
+  @@unique([fromId, toId])
+  @@index([toId])
+}
+
+model Guild {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  iconUrl     String?
+  ownerId     String
+  createdAt   DateTime @default(now())
+
+  owner    User          @relation("GuildOwner", fields: [ownerId], references: [id])
+  members  GuildMember[]
+  channels Channel[]
+  invites  Invite[]
+  bansList GuildBan[]
+}
+
+model GuildBan {
+  id        String   @id @default(cuid())
+  guildId   String
+  userId    String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, userId])
+}
+
+// Ultimo istante in cui l'utente ha letto un canale (per i badge non letti)
+model ReadState {
+  id         String   @id @default(cuid())
+  userId     String
+  channelId  String
+  lastReadAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, channelId])
+  @@index([channelId])
+}
+
+model GuildMember {
+  id       String    @id @default(cuid())
+  guildId  String
+  userId   String
+  role     GuildRole @default(MEMBER)
+  joinedAt DateTime  @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, userId])
+  @@index([userId])
+}
+
+model Invite {
+  code      String    @id
+  guildId   String
+  creatorId String
+  maxUses   Int?
+  uses      Int       @default(0)
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+
+  guild   Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  creator User  @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+}
+
+// Canale unificato: canali testuali/vocali di un server (guildId valorizzato)
+// oppure conversazioni dirette / di gruppo (guildId nullo + ChannelMember).
+model Channel {
+  id        String      @id @default(cuid())
+  type      ChannelType
+  name      String?
+  topic     String?
+  position  Int         @default(0)
+  guildId   String?
+  createdAt DateTime    @default(now())
+
+  guild    Guild?          @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  members    ChannelMember[]
+  messages   Message[]
+  keys       ChannelKey[]
+  readStates ReadState[]
+
+  @@index([guildId])
+}
+
+// E2EE di gruppo: la chiave AES del canale, cifrata ("wrapped") dal creatore
+// per ciascun membro con la chiave pairwise ECDH. Il server non può aprirla.
+model ChannelKey {
+  id          String   @id @default(cuid())
+  channelId   String
+  userId      String // destinatario della chiave
+  wrappedById String // chi ha impacchettato (serve per derivare la chiave pairwise)
+  wrappedKey  String // base64(IV ‖ chiave AES cifrata)
+  createdAt   DateTime @default(now())
+
+  channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user      User    @relation("ChannelKeyUser", fields: [userId], references: [id], onDelete: Cascade)
+  wrappedBy User    @relation("ChannelKeyWrapper", fields: [wrappedById], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@index([userId])
+}
+
+model ChannelMember {
+  id        String @id @default(cuid())
+  channelId String
+  userId    String
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id        String    @id @default(cuid())
+  channelId String
+  authorId  String
+  content   String
+  encrypted Boolean   @default(false) // true = content è ciphertext E2EE (base64)
+  // Colonna generata dal DB per la ricerca full-text (solo messaggi in chiaro)
+  searchVector Unsupported("tsvector")?
+  replyToId String?
+  editedAt  DateTime?
+  createdAt DateTime  @default(now())
+
+  channel     Channel      @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  author      User         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  attachments Attachment[]
+
+  @@index([channelId, createdAt])
+}
+
+model Attachment {
+  id        String   @id @default(cuid())
+  messageId String?
+  ownerId   String
+  key       String // chiave oggetto S3/MinIO
+  url       String
+  filename  String
+  mimeType  String
+  size      BigInt
+  encrypted Boolean  @default(false) // true = blob cifrato E2EE lato client
+  createdAt DateTime @default(now())
+
+  message Message? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([ownerId])
+}
+
+model Subscription {
+  id                   String    @id @default(cuid())
+  userId               String    @unique
+  plan                 Plan
+  stripeCustomerId     String?   @unique
+  stripeSubscriptionId String?   @unique
+  status               String    @default("active")
+  currentPeriodEnd     DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}

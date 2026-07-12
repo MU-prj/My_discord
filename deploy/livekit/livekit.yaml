@@ -1,0 +1,20 @@
+# LiveKit — SFU per voce e condivisione schermo nelle stanze grandi.
+#
+# 1. Genera una coppia chiave/segreto:  docker run --rm livekit/livekit-server generate-keys
+# 2. Sostituisci la voce sotto `keys:` e riporta gli stessi valori in .env
+#    (LIVEKIT_API_KEY / LIVEKIT_API_SECRET) insieme a
+#    LIVEKIT_URL=wss://livekit.tuodominio.tld
+# 3. Apri sul firewall: 7880/tcp (ws), 7881/tcp e 50000-50100/udp (media).
+
+port: 7880
+
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50100
+  # In cloud dietro NAT scopre da solo l'IP pubblico
+  use_external_ip: true
+
+keys:
+  # CAMBIALI: chiave-api: segreto (minimo 32 caratteri)
+  nebula-key: cambia-questo-segreto-di-almeno-32-caratteri

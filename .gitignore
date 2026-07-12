@@ -569,3 +569,18 @@ $RECYCLE.BIN/
 *.lnk
 
 # End of https://www.toptal.com/developers/gitignore/api/windows,macos,linux,python,latex,venv
+
+### Node / Nebula ###
+# La regola "lib/" del template venv Python (sopra) non deve escludere il codice sorgente
+!server/src/lib/
+!web/src/lib/
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.local
+server/.env
+web/.env
+
+# Chiave di federazione dell'istanza (generata a runtime)
+.nebula-instance-key.json
