@@ -67,6 +67,12 @@ services:
       LIVEKIT_URL: ${LIVEKIT_URL:-}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      FEDERATION_ENABLED: ${FEDERATION_ENABLED:-false}
+      INSTANCE_DOMAIN: ${INSTANCE_DOMAIN:-}
+      FEDERATION_SCHEME: ${FEDERATION_SCHEME:-https}
+      INSTANCE_KEY_FILE: /data/instance-key.json
+    volumes:
+      - server-data:/data
     expose:
       - "4000"
 
@@ -127,3 +133,4 @@ volumes:
   minio-data:
   caddy-data:
   caddy-config:
+  server-data:

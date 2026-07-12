@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useStore } from "../store";
 import { setupGroupEncryption, exportIdentity, importIdentity } from "../e2ee";
+import { FederationPanel } from "./Federation";
 import { t, useLang } from "../i18n";
 import type { PlanInfo, User } from "../types";
 import { formatBytes } from "./Sidebar";
@@ -14,6 +15,7 @@ export type ModalKind =
   | "plans"
   | "createGroup"
   | "identity"
+  | "federation"
   | null;
 
 export interface ModalController {
@@ -46,6 +48,7 @@ export function Modals({ controller }: { controller: ModalController }) {
         {controller.kind === "plans" && <Plans />}
         {controller.kind === "createGroup" && <CreateGroup close={controller.close} />}
         {controller.kind === "identity" && <IdentityBackup />}
+        {controller.kind === "federation" && <FederationPanel close={controller.close} />}
       </div>
     </div>
   );

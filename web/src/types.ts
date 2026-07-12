@@ -65,3 +65,25 @@ export interface PlanInfo {
   quotaBytes: string;
   priceEur: number;
 }
+
+export interface FederatedFriend {
+  handle: string; // username@domain
+  direction: "outgoing" | "incoming";
+  state: "PENDING" | "ACCEPTED" | "DECLINED";
+  remote: {
+    username: string;
+    domain: string;
+    avatarUrl: string | null;
+    e2eePublicKey: string | null;
+    signalIdentityKey: string | null;
+  } | null;
+}
+
+export interface FederatedMessage {
+  id: string;
+  remoteHandle: string;
+  direction: "in" | "out";
+  content: string;
+  encrypted: boolean;
+  createdAt: string;
+}

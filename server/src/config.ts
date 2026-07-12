@@ -41,6 +41,14 @@ export const config = {
     apiKey: process.env.LIVEKIT_API_KEY ?? "",
     apiSecret: process.env.LIVEKIT_API_SECRET ?? "",
   },
+  federation: {
+    // Abilita la federazione tra istanze Nebula. `domain` è il dominio pubblico
+    // di QUESTA istanza (quello negli handle username@domain).
+    enabled: process.env.FEDERATION_ENABLED === "true",
+    domain: process.env.INSTANCE_DOMAIN ?? "localhost",
+    // https in produzione; http consentito solo per i test locali
+    scheme: process.env.FEDERATION_SCHEME ?? "https",
+  },
   maxUploadBytes: parseInt(process.env.MAX_UPLOAD_BYTES ?? String(100 * 1024 * 1024), 10),
 };
 

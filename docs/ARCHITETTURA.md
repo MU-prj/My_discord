@@ -168,5 +168,8 @@ Stripe (Price ID in `.env`), quindi si cambiano senza toccare il codice.
 3. ~~SFU per stanze vocali grandi~~ ✅ (LiveKit opzionale) — resta: registrazione.
 4. ~~Moderazione~~ ✅ (kick/ban/trasferimento/eliminazione canali).
 5. ~~Non letti e notifiche~~ ✅ — ~~i18n it/en/fr/es~~ ✅.
-6. App mobile (React Native riusando store e API client).
-7. Federazione tra istanze Nebula (in stile Matrix).
+6. ~~Federazione tra istanze Nebula~~ ✅ v8 (attività firmate Ed25519,
+   scoperta via `.well-known`, E2EE cross-istanza) — vedi
+   [FEDERAZIONE.md](FEDERAZIONE.md). Evoluzioni: coda di retry persistente,
+   blocklist/rate-limit per istanza, gruppi federati.
+7. App mobile (React Native riusando store e API client).

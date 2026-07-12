@@ -36,6 +36,80 @@ enum FriendStatus {
   BLOCKED
 }
 
+// --- Federazione tra istanze Nebula ---
+
+// Istanza remota conosciuta (scoperta via /.well-known/nebula), con la sua
+// chiave pubblica di firma Ed25519 usata per verificare le attività in arrivo.
+model FederatedInstance {
+  id           String   @id @default(cuid())
+  domain       String   @unique
+  publicKey    String // JWK pubblica Ed25519 (base64url del JSON)
+  softwareName String?
+  version      String?
+  discoveredAt DateTime @default(now())
+  lastSeenAt   DateTime @updatedAt
+
+  remoteUsers RemoteUser[]
+}
+
+// Utente su un'altra istanza, in cache localmente. L'handle è "username@domain".
+// e2eePublicKey / signalIdentityKey replicano il materiale PUBBLICO del remoto
+// così la cifratura end-to-end funziona anche tra istanze diverse.
+model RemoteUser {
+  id               String   @id @default(cuid())
+  handle           String   @unique // username@domain
+  username         String
+  domain           String
+  avatarUrl        String?
+  e2eePublicKey    String?
+  signalIdentityKey String?
+  instanceId       String
+  updatedAt        DateTime @updatedAt
+
+  instance FederatedInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@index([domain])
+}
+
+// Richieste di amicizia e messaggi federati in arrivo/uscita verso un handle remoto.
+enum FederatedState {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+model FederatedFriendship {
+  id          String         @id @default(cuid())
+  localUserId String
+  remoteHandle String
+  direction   String // "outgoing" | "incoming"
+  state       FederatedState @default(PENDING)
+  createdAt   DateTime       @default(now())
+
+  localUser User @relation("FederatedFriendships", fields: [localUserId], references: [id], onDelete: Cascade)
+
+  @@unique([localUserId, remoteHandle])
+  @@index([remoteHandle])
+}
+
+// Messaggio federato (ciphertext E2EE opaco) scambiato tra un utente locale
+// e un handle remoto. Il server non può leggerne il contenuto.
+model FederatedMessage {
+  id           String   @id @default(cuid())
+  localUserId  String
+  remoteHandle String
+  direction    String // "in" | "out"
+  content      String // ciphertext (sig1:.. / gsk1:.. / base64) o testo se non cifrato
+  encrypted    Boolean  @default(true)
+  remoteMsgId  String? // id assegnato dall'istanza mittente (dedup)
+  createdAt    DateTime @default(now())
+
+  localUser User @relation("FederatedMessages", fields: [localUserId], references: [id], onDelete: Cascade)
+
+  @@index([localUserId, remoteHandle, createdAt])
+  @@unique([remoteMsgId, localUserId])
+}
+
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
@@ -63,6 +137,8 @@ model User {
   readStates     ReadState[]
   signalIdentity SignalIdentity?
   signalPreKeys  SignalPreKey[]
+  fedFriendships FederatedFriendship[] @relation("FederatedFriendships")
+  fedMessages    FederatedMessage[]    @relation("FederatedMessages")
 }
 
 // Protocollo Signal (forward secrecy sulle DM): il server fa solo da

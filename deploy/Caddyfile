@@ -11,6 +11,10 @@
     handle /socket.io/* {
         reverse_proxy server:4000
     }
+    # Scoperta della federazione (istanze remote leggono la chiave pubblica qui)
+    handle /.well-known/nebula {
+        reverse_proxy server:4000
+    }
 
     # Tutto il resto → frontend statico
     handle {

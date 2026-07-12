@@ -581,3 +581,6 @@ dist/
 .env.local
 server/.env
 web/.env
+
+# Chiave di federazione dell'istanza (generata a runtime)
+.nebula-instance-key.json

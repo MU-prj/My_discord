@@ -63,6 +63,9 @@ export function GuildRail({ modals }: { modals: ModalController }) {
         <span className="text-lg text-comet-400">🔗</span>
       </RailButton>
       <div className="mt-auto" />
+      <RailButton title={t("fedTooltip")} onClick={() => modals.open("federation")}>
+        <span className="text-lg text-comet-400">🌐</span>
+      </RailButton>
       <RailButton title={t("plansTooltip")} onClick={() => modals.open("plans")}>
         <span className="text-lg text-star-300">✨</span>
       </RailButton>

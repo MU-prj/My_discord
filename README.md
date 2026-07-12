@@ -30,6 +30,7 @@ Tutto gira su infrastruttura **tua**: nessuna scansione dei contenuti, nessun
 | 🛠️ **Moderazione** | Kick, ban, trasferimento di proprietà, eliminazione canali |
 | 🔔 **Non letti e notifiche** | Badge per canale/server, contatore nel titolo, notifiche desktop |
 | 🌍 **4 lingue** | Italiano, English, Français, Español |
+| 🌐 **Federazione** | Amici e DM cifrate tra istanze Nebula diverse (handle `utente@dominio`, attività firmate Ed25519) — vedi [docs/FEDERAZIONE.md](docs/FEDERAZIONE.md) |
 | 🔗 **Inviti** | Codici invito con scadenza per far entrare gli amici |
 | 🔐 **E2EE su DM e gruppi** | Testo **e allegati** cifrati end-to-end (ECDH P-256 + AES-256-GCM, chiave di gruppo impacchettata per membro): il server vede solo ciphertext |
 | 🔏 **Forward secrecy (Signal)** | DM con **X3DH + Double Ratchet** e gruppi con **sender keys** (libsignal): chiavi effimere, ciphertext decifrabile una sola volta, fingerprint di verifica ufficiale, cronologia in IndexedDB cifrato |

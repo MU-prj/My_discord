@@ -13,6 +13,8 @@ import { uploadsRouter } from "./routes/uploads";
 import { billingRouter, billingWebhook } from "./routes/billing";
 import { voiceRouter } from "./routes/voice";
 import { signalRouter } from "./routes/signal";
+import { federationRouter, wellKnownRouter } from "./routes/federation";
+import { loadInstanceKeys } from "./federation/identity";
 import { setupGateway } from "./sockets";
 
 async function main(): Promise<void> {
@@ -40,6 +42,12 @@ async function main(): Promise<void> {
   app.use("/api/billing", billingRouter);
   app.use("/api/voice", voiceRouter);
   app.use("/api/signal", signalRouter);
+  app.use("/api/federation", federationRouter(io));
+  if (config.federation.enabled) {
+    app.use("/.well-known", wellKnownRouter);
+    loadInstanceKeys(); // carica/genera l'identità di federazione all'avvio
+    console.log(`🌐 Federazione abilitata per ${config.federation.domain}`);
+  }
 
   // Gestione errori uniforme
   app.use(
